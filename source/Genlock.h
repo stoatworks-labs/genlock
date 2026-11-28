@@ -129,10 +129,28 @@ public:
 		fragmentOverride = source;
 	}
 
-	/// The order the host shows them in: cut the key, run the clocks, work
-	/// the fader, then the look.
+	/// The order the host shows them in: the fader, then cut the key, run the
+	/// clocks, then the look.
+	///
+	/// **Index 0 is parked, and Dissolve is parked there.** Arena does not
+	/// show a mixer's FIRST parameter at all -- measured on this plugin, where
+	/// it hid Key Source and left the key stuck on Colour 0, and on wipe and
+	/// penumbra, in Arena 7.27.1 on Windows and 7.29 on the Mac -- so whatever
+	/// sits at 0 is stuck at its default in Resolume. Dissolve is the one
+	/// control Resolume already hands the operator another way: Arena binds
+	/// Opacity to the LAYER's opacity fader, and the Fader on Overlay with the
+	/// layer at x renders the Fader on Dissolve with the pot at x, byte for
+	/// byte (`gltest --defaults` holds it). Its group comes to the front with
+	/// it, because a host groups RUNS of same-group ids and a lone Dissolve at
+	/// 0 would split Fader in two. Arena keys saved values by name, so no
+	/// saved composition notices the move. Arena, not the harness, has to
+	/// confirm which parameter it hides.
 	enum ParamID : FFUInt32
 	{
+		//Fader. Dissolve first: see above.
+		PT_DISSOLVE,
+		PT_FADER,
+
 		//Key
 		PT_KEY_SOURCE,
 		PT_KEY_R,
@@ -153,10 +171,6 @@ public:
 		PT_CRAWL_WRAP,
 		PT_SYNC_QUALITY,
 		PT_ROLL_RATE,
-
-		//Fader
-		PT_FADER,
-		PT_DISSOLVE,
 
 		//Look
 		PT_FRINGE,
@@ -211,6 +225,8 @@ private:
 		unsigned guardsLogged   = 0;///< one bit per guard that has fired
 		int opacityLines        = 0;
 		float lastOpacity       = -1.0f;
+		int dissolveLines       = 0;///< index 0, which Arena hides: does it ever move?
+		float lastDissolve      = -1.0f;
 		bool firstTimeLogged    = false;
 	};
 	LogState logState;

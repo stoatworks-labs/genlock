@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.15)
 
 project(Genlock
-    VERSION 0.1.0
+    VERSION 0.1.1
     LANGUAGES CXX
 )
 
@@ -169,4 +169,7 @@ if(GENLOCK_BUILD_TOOLS AND APPLE)
     add_test(NAME modes    COMMAND gltest --modes)
     add_test(NAME defaults COMMAND gltest --defaults)
     add_test(NAME mutation COMMAND gltest --mutation)
+    add_test(NAME alpha    COMMAND gltest --alpha)
+    add_test(NAME state    COMMAND gltest --state)
+    add_test(NAME clock    COMMAND gltest --clock)
 endif()

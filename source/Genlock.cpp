@@ -95,6 +95,63 @@ int optionIndex( float value, int count )
 {
 	return std::clamp( static_cast< int >( std::lround( value ) ), 0, count - 1 );
 }
+
+/// The host's GL bindings, taken before the plugin binds anything and put
+/// back after everything it bound has been released.
+///
+/// Every ffglex::Scoped* -- the shader, both sampler activations, both
+/// texture bindings, and the VAO inside FFGLScreenQuad -- CLEARS its binding
+/// on exit rather than restoring it, and FFGLScreenQuad::Initialise clears
+/// GL_ARRAY_BUFFER too. FFGL says a host hands over its context in a default
+/// state, so on a conforming host the two are the same; on one that is not,
+/// the host's program, active unit, both units' textures and its vertex
+/// array were left at 0 for whatever it drew next. Declared BEFORE the
+/// Scoped* objects, so it is destroyed after them and has the last word.
+/// `gltest --state` holds it.
+///
+/// Nothing else here touches GL state: no blend, framebuffer, viewport,
+/// clear colour or pixel-store call anywhere in the plugin.
+class HostBindings
+{
+public:
+	HostBindings()
+	{
+		glGetIntegerv( GL_CURRENT_PROGRAM, &program );
+		glGetIntegerv( GL_ACTIVE_TEXTURE, &activeUnit );
+		glGetIntegerv( GL_VERTEX_ARRAY_BINDING, &vertexArray );
+		glGetIntegerv( GL_ARRAY_BUFFER_BINDING, &arrayBuffer );
+		for( GLint i = 0; i < kUnits; ++i )
+		{
+			glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + i ) );
+			glGetIntegerv( GL_TEXTURE_BINDING_2D, &textures[ i ] );
+		}
+		glActiveTexture( static_cast< GLenum >( activeUnit ) );
+	}
+
+	~HostBindings()
+	{
+		for( GLint i = 0; i < kUnits; ++i )
+		{
+			glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + i ) );
+			glBindTexture( GL_TEXTURE_2D, static_cast< GLuint >( textures[ i ] ) );
+		}
+		glActiveTexture( static_cast< GLenum >( activeUnit ) );
+		glUseProgram( static_cast< GLuint >( program ) );
+		glBindVertexArray( static_cast< GLuint >( vertexArray ) );
+		glBindBuffer( GL_ARRAY_BUFFER, static_cast< GLuint >( arrayBuffer ) );
+	}
+
+	HostBindings( const HostBindings& )            = delete;
+	HostBindings& operator=( const HostBindings& ) = delete;
+
+private:
+	static constexpr GLint kUnits = 2;///< Dest on 0, Src on 1
+	GLint program      = 0;
+	GLint activeUnit   = GL_TEXTURE0;
+	GLint vertexArray  = 0;
+	GLint arrayBuffer  = 0;
+	GLint textures[ kUnits ] = {};
+};
 } // namespace
 
 Genlock::Genlock()
@@ -110,6 +167,11 @@ Genlock::Genlock()
 	// Defaults. SetParamInfof reads each one back out of GetFloatParameter,
 	// so these assignments are what the host is told the defaults are.
 	//---------------------------------------------------------------------
+	//Index 0, which Arena hides: see Genlock.h. The pot's default is moot at
+	//Overlay and Video, and Resolume's own dissolve is the layer's fader.
+	params[ PT_DISSOLVE ] = 0.5f;
+	params[ PT_FADER ]    = static_cast< float >( FD_OVERLAY );
+
 	params[ PT_KEY_SOURCE ] = static_cast< float >( KS_COLOUR_0 );
 	//Workbench blue, #0055AA: the colour 0 a generation of Amigas booted to
 	//and the one most genlock footage was keyed on.
@@ -130,9 +192,6 @@ Genlock::Genlock()
 	params[ PT_CRAWL_WRAP ]   = 0.0f;   //one Amiga pixel: a clean re-lock every line
 	params[ PT_SYNC_QUALITY ] = 1.0f;   //locked
 	params[ PT_ROLL_RATE ]    = 0.125f; //half a roll per second, once lock is lost
-
-	params[ PT_FADER ]    = static_cast< float >( FD_OVERLAY );
-	params[ PT_DISSOLVE ] = 0.5f;
 
 	params[ PT_FRINGE ] = 0.35f;
 	params[ PT_TINT_R ] = 0.25f;
@@ -158,6 +217,10 @@ Genlock::Genlock()
 		SetParamInfo( first + 2, ( base + " Blue" ).c_str(), FF_TYPE_BLUE, params[ first + 2 ] );
 	};
 
+	//Index 0 is Dissolve, which Arena hides -- see Genlock.h.
+	SetParamInfof( PT_DISSOLVE, "Dissolve", FF_TYPE_STANDARD );
+	option( PT_FADER, "Fader", FD_COUNT, kFaderNames );
+
 	option( PT_KEY_SOURCE, "Key Source", KS_COUNT, kKeySourceNames );
 	colour( PT_KEY_R, "Key Colour" );
 	SetParamInfof( PT_TOLERANCE, "Tolerance", FF_TYPE_STANDARD );
@@ -172,9 +235,6 @@ Genlock::Genlock()
 	SetParamInfof( PT_SYNC_QUALITY, "Sync Quality", FF_TYPE_STANDARD );
 	SetParamInfof( PT_ROLL_RATE, "Roll Rate", FF_TYPE_STANDARD );
 
-	option( PT_FADER, "Fader", FD_COUNT, kFaderNames );
-	SetParamInfof( PT_DISSOLVE, "Dissolve", FF_TYPE_STANDARD );
-
 	SetParamInfof( PT_FRINGE, "Fringe", FF_TYPE_STANDARD );
 	colour( PT_TINT_R, "Edge Tint" );
 	//Named Opacity, not Mix. The SDK's Add example says in as many words
@@ -186,12 +246,12 @@ Genlock::Genlock()
 
 	// Groups, the way Resolume shows them. SetParamGroup collapses runs of
 	// consecutive same-group ids, so each group is one contiguous run.
+	for( FFUInt32 i = PT_DISSOLVE; i <= PT_FADER; ++i )
+		SetParamGroup( i, "Fader" );
 	for( FFUInt32 i = PT_KEY_SOURCE; i <= PT_INVERT; ++i )
 		SetParamGroup( i, "Key" );
 	for( FFUInt32 i = PT_AMIGA_MODE; i <= PT_ROLL_RATE; ++i )
 		SetParamGroup( i, "Timing" );
-	for( FFUInt32 i = PT_FADER; i <= PT_DISSOLVE; ++i )
-		SetParamGroup( i, "Fader" );
 	for( FFUInt32 i = PT_FRINGE; i <= PT_OPACITY; ++i )
 		SetParamGroup( i, "Look" );
 
@@ -215,6 +275,10 @@ Genlock::Genlock()
 //---------------------------------------------------------------------------
 FFResult Genlock::InitGL( const FFGLViewportStruct* vp )
 {
+	//FFGLScreenQuad::Initialise binds and then clears the VAO and
+	//GL_ARRAY_BUFFER; the host gets its own back.
+	const HostBindings hostBindings;
+
 	diag::info( std::string( "GL vendor=" ) + glStringOrUnknown( GL_VENDOR )
 	            + " renderer=" + glStringOrUnknown( GL_RENDERER )
 	            + " version=" + glStringOrUnknown( GL_VERSION ) );
@@ -360,7 +424,12 @@ FFResult Genlock::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	// like this, each texture is unbound while its own unit is still the
 	// active one. Both activations first would unbind unit 0 twice and
 	// leave unit 1 bound.
+	//
+	// And all four, with the VAO the quad binds, CLEAR to 0 rather than
+	// restore: hostBindings, declared first and so destroyed last, puts the
+	// host's own back.
 	//-----------------------------------------------------------------
+	const HostBindings hostBindings;
 	ScopedShaderBinding shaderBinding( shader.GetGLID() );
 	ScopedSamplerActivation activateDest( 0 );
 	Scoped2DTextureBinding bindDest( dest.Handle );
@@ -415,6 +484,17 @@ FFResult Genlock::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		diag::info( "Opacity " + number( opacity ) + " at frame " + number( static_cast< double >( logState.frames ) )
 		            + ( ++logState.opacityLines == 16 ? " (the last Opacity line)" : "" ) );
 		logState.lastOpacity = opacity;
+	}
+
+	//Whether Arena ever writes the parameter it hides. Dissolve is parked at
+	//index 0 on the evidence that Arena leaves it alone (Key Source sat at
+	//its default there); a line after frame 1 would say it does not.
+	const float dissolve = params[ PT_DISSOLVE ];
+	if( logState.dissolveLines < 16 && std::fabs( dissolve - logState.lastDissolve ) > 0.01f )
+	{
+		diag::info( "Dissolve " + number( dissolve ) + " at frame " + number( static_cast< double >( logState.frames ) )
+		            + ( ++logState.dissolveLines == 16 ? " (the last Dissolve line)" : "" ) );
+		logState.lastDissolve = dissolve;
 	}
 
 	quad.Draw();

@@ -15,10 +15,13 @@
         gltest --delay                  the key lags the fill by the stated amount
         gltest --crawl                  the delay walks at the rate the ppm predicts
         gltest --roll                   the overlay rolls at the stated rate and wraps
-        gltest --fader                  at Video the output IS Dest
+        gltest --fader                  at Video the output IS Dest; the layer's fader IS Dissolve
         gltest --modes                  Amiga Mode and Crawl Wrap, with negative controls
-        gltest --defaults               the new controls' defaults ARE the old behaviour
+        gltest --defaults               the defaults ARE the old behaviour; id 0 is Dissolve
         gltest --mutation               a one-character GLSL mutation fails a check
+        gltest --alpha                  a see-through layer: clear is video, the fringe is colour 0
+        gltest --state                  the host's GL bindings come back as it left them
+        gltest --clock                  the clock's unit is worked out without a jump
         gltest --bench                  ms/frame at 720p through 4K
         gltest --pipe                   raw frames in, raw frames out (two inputs)
 
@@ -72,6 +75,7 @@
 #include <map>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -424,12 +428,64 @@ Image amigaCard( int width, int height )
 	return image;
 }
 
+/// The computer's picture on a SEE-THROUGH background -- what a text block, a
+/// PNG with alpha or a clip smaller than the composition hands a mixer.
+/// Premultiplied, as Resolume's are: an opaque white block, optionally a
+/// half-transparent white one (128,128,128 at alpha 128), and an opaque
+/// colour-0 panel standing on the transparency, as a Workbench picture that
+/// does not fill the frame would.
+///
+/// With `keyColourBackground` the transparency is opaque colour 0 instead --
+/// the same picture as an Amiga would have drawn it, which is what the
+/// see-through version has to key exactly like. Every edge is on a whole
+/// texel, and the bounds are returned so a check never re-derives them.
+struct AlphaCard
+{
+	Image image;
+	int blockX0 = 0, blockX1 = 0, blockY0 = 0, blockY1 = 0;
+	int halfX0 = 0, halfX1 = 0;//same rows as the block
+	int panelX0 = 0, panelX1 = 0;//every row
+};
+
+AlphaCard alphaCard( int width, int height, bool keyColourBackground, bool halfBlock )
+{
+	AlphaCard card;
+	card.image = Image( static_cast< size_t >( width ) * height * 4, 0 );
+	if( keyColourBackground )
+		card.image = flatField( width, height, kColour0 );
+
+	const auto px = [ & ]( double f, int span ) { return static_cast< int >( std::lround( f * span ) ); };
+	card.blockX0 = px( 0.20, width );
+	card.blockX1 = px( 0.40, width );
+	card.blockY0 = px( 0.25, height );
+	card.blockY1 = px( 0.75, height );
+	card.halfX0  = px( 0.50, width );
+	card.halfX1  = px( 0.65, width );
+	card.panelX0 = px( 0.75, width );
+	card.panelX1 = px( 0.90, width );
+
+	for( int y = card.blockY0; y < card.blockY1; ++y )
+	{
+		for( int x = card.blockX0; x < card.blockX1; ++x )
+			put( card.image, width, x, y, kFill );
+		if( halfBlock )
+			for( int x = card.halfX0; x < card.halfX1; ++x )
+				put( card.image, width, x, y, { 128, 128, 128 }, 128 );
+	}
+	for( int y = 0; y < height; ++y )
+		for( int x = card.panelX0; x < card.panelX1; ++x )
+			put( card.image, width, x, y, kColour0 );
+	return card;
+}
+
 Image generate( const std::string& name, int width, int height )
 {
 	if( name == "video" )
 		return videoCard( width, height );
 	if( name == "amiga" )
 		return amigaCard( width, height );
+	if( name == "alpha" )
+		return alphaCard( width, height, false, true ).image;
 	if( name == "quads-a" )
 		return quadCard( width, height, false ).image;
 	if( name == "quads-b" )
@@ -649,11 +705,15 @@ struct Rig
 		return plugin.ProcessOpenGL( &process ) == FF_SUCCESS;
 	}
 
-	bool RenderFrames( int frames, double fps = 60.0 )
+	/// `repeat` draws every frame that many times at the same host time, as
+	/// Resolume does (output, preview, thumbnails). Anything stepped per call
+	/// rather than per elapsed time renders differently under it.
+	bool RenderFrames( int frames, double fps = 60.0, int repeat = 1 )
 	{
 		for( int frame = 0; frame < frames; ++frame )
-			if( !Render( frame, fps ) )
-				return false;
+			for( int r = 0; r < repeat; ++r )
+				if( !Render( frame, fps ) )
+					return false;
 		return true;
 	}
 
@@ -1860,6 +1920,69 @@ int runFader()
 	           + fmt( "%.0f from Overlay)", maxByteDifference( dissolveHalf, atOverlay ) ) );
 
 	//-----------------------------------------------------------------
+	// What parking Dissolve at index 0 costs in Resolume: nothing that the
+	// layer's own fader does not give back.
+	//
+	// Arena hides a mixer's first parameter, so the pot is out of reach
+	// there (Genlock.h), and it binds Opacity to the LAYER's opacity fader.
+	// The two are one mix. At Dissolve x and Opacity 1 the output is
+	// mix( video, mix( video, keyed, x ), 1 ), and mix( a, b, 1 ) is b for
+	// the same reason Dissolve at 1 is Overlay above, so it is
+	// mix( video, keyed, x ) -- which is Overlay at Opacity x, the same
+	// expression. And Overlay at Opacity 0 is the Video position, by the
+	// argument at the top. Measured with the key ON, a four-pixel fringe and
+	// the crawl running, over moving frames, so `keyed` is a real composite
+	// and not the fill, and with a check that it is not the video either.
+	//-----------------------------------------------------------------
+	{
+		Rig live;
+		if( !live.Init( width, height ) )
+			return 1;
+		live.UploadDest( video );
+		live.UploadSrc( amiga );
+		live.Set( "Key Delay", 0.25f );  //-4 Amiga pixels: a fringe several output pixels wide
+		live.Set( "Clock Error", 0.6f ); //about 12 Amiga pixels a second, so the frames differ
+		int worstPair = 0, worstZero = 0, leastFromVideo = 255, compared = 0;
+		for( int frame = 0; frame < 30; frame += 3 )
+			for( float x : { 0.25f, 0.5f, 0.8f } )
+			{
+				live.Set( "Fader", 1.0f );//Overlay, the layer's fader at x
+				live.Set( "Opacity", x );
+				if( !live.Render( frame ) )
+					return 1;
+				const Image overlayAtX = live.Pixels();
+
+				live.Set( "Fader", 2.0f );//Dissolve, the pot at x, the layer's fader up
+				live.Set( "Dissolve", x );
+				live.Set( "Opacity", 1.0f );
+				if( !live.Render( frame ) )
+					return 1;
+				const Image dissolveAtX = live.Pixels();
+
+				worstPair      = std::max( worstPair, maxByteDifference( overlayAtX, dissolveAtX ) );
+				leastFromVideo = std::min( leastFromVideo, maxByteDifference( overlayAtX, video ) );
+				++compared;
+
+				live.Set( "Fader", 1.0f );
+				live.Set( "Opacity", 0.0f );
+				if( !live.Render( frame ) )
+					return 1;
+				const Image overlayAtZero = live.Pixels();
+				live.Set( "Fader", 0.0f );//Video
+				live.Set( "Opacity", 1.0f );
+				if( !live.Render( frame ) )
+					return 1;
+				worstZero = std::max( worstZero, maxByteDifference( overlayAtZero, live.Pixels() ) );
+			}
+		Check( worstPair == 0,
+		       fmt( "Overlay with the layer's fader at x IS Dissolve at x, bitwise, key on and crawling (worst %.0f over %.0f pairs)",
+		            worstPair, compared ) );
+		Check( worstZero == 0, fmt( "and Overlay with the layer's fader at 0 IS the Video position, bitwise (worst %.0f)", worstZero ) );
+		Check( leastFromVideo > 1,
+		       fmt( "and the composite compared is not just the video (at least %.0f codes from Dest)", leastFromVideo ) );
+	}
+
+	//-----------------------------------------------------------------
 	// The same claim at a raster Dest does not share. This is NOT bitwise,
 	// it was never going to be, and the number is reported rather than
 	// asserted -- a tolerance wide enough to cover a resampled test card's
@@ -2642,6 +2765,65 @@ int runDefaults()
 	}
 	Check( wrong == 0, fmt( "every control has its name, its place and its default (%.0f wrong)", wrong ) );
 
+	//-----------------------------------------------------------------
+	// The ORDER, by number. Arena does not show a mixer's first parameter
+	// (Genlock.h), so which control is declared at 0 decides what an
+	// operator can reach in Resolume -- and the table above cannot see it,
+	// because it looks each control up by its enum, and the enum moves with
+	// the code. These are literal ids.
+	//-----------------------------------------------------------------
+	const char* const order[] = { "Dissolve",        "Fader",         "Key Source",    "Key Colour Red",  "Key Colour Green",
+		                          "Key Colour Blue", "Tolerance",     "Softness",      "Invert",          "Amiga Mode",
+		                          "Key Delay",       "Clock Error",   "Crawl Rate",    "Crawl Wrap",      "Sync Quality",
+		                          "Roll Rate",       "Fringe",        "Edge Tint Red", "Edge Tint Green", "Edge Tint Blue",
+		                          "Opacity" };
+	const unsigned int orderCount = static_cast< unsigned int >( sizeof( order ) / sizeof( order[ 0 ] ) );
+	int misplaced                 = orderCount == Genlock::PT_ABOUT_FIRST ? 0 : 1;
+	for( unsigned int id = 0; id < orderCount && id < Genlock::PT_ABOUT_FIRST; ++id )
+	{
+		const char* name = plugin.GetParamName( id );
+		if( name == nullptr || std::strcmp( name, order[ id ] ) != 0 )
+		{
+			std::printf( "    id %u: \"%s\", want \"%s\"\n", id, name ? name : "", order[ id ] );
+			++misplaced;
+		}
+	}
+	Check( misplaced == 0, fmt( "the declaration order by id: the Fader group first, Dissolve at 0 (%.0f misplaced)", misplaced ) );
+
+	const char* atZero = plugin.GetParamName( 0 );
+	Check( atZero != nullptr && std::strcmp( atZero, "Dissolve" ) == 0 && plugin.GetParamType( 0 ) == FF_TYPE_STANDARD
+	           && plugin.GetFloatParameter( 0 ) == 0.5f,
+	       std::string( "id 0, which Arena hides, is the Dissolve pot at its default 0.5 (it is \"" ) + ( atZero ? atZero : "" )
+	           + "\")" );
+	unsigned int keySourceId = Genlock::PT_COUNT;
+	for( unsigned int id = 0; id < Genlock::PT_COUNT; ++id )
+		if( plugin.GetParamName( id ) != nullptr && std::strcmp( plugin.GetParamName( id ), "Key Source" ) == 0 )
+			keySourceId = id;
+	Check( keySourceId != 0 && keySourceId < Genlock::PT_ABOUT_FIRST,
+	       fmt( "Key Source is declared, and not at id 0, so Arena can show it (it is at %.0f)", keySourceId ) );
+
+	//Every group is ONE run of ids. A host groups runs of same-group ids, so
+	//a name that comes back after another group is two groups on the panel
+	//-- and id 0 shares its group with id 1, so the hidden parameter is not
+	//a group of its own with nothing in it.
+	int splits = 0;
+	for( unsigned int id = 1; id < Genlock::PT_COUNT; ++id )
+	{
+		const std::string group = plugin.GetParamGroup( id );
+		if( group == plugin.GetParamGroup( id - 1 ) )
+			continue;
+		for( unsigned int earlier = 0; earlier + 1 < id; ++earlier )
+			if( plugin.GetParamGroup( earlier ) == group )
+			{
+				std::printf( "    group \"%s\" comes back at id %u\n", group.c_str(), id );
+				++splits;
+				break;
+			}
+	}
+	Check( splits == 0, fmt( "every group is one run of ids (%.0f split)", splits ) );
+	Check( plugin.GetParamGroup( 0 ) == plugin.GetParamGroup( 1 ) && !plugin.GetParamGroup( 0 ).empty(),
+	       "id 0 shares its group (" + plugin.GetParamGroup( 0 ) + ") with id 1" );
+
 	Check( plugin.GetParamType( Genlock::PT_AMIGA_MODE ) == FF_TYPE_OPTION
 	           && plugin.GetNumParamElements( Genlock::PT_AMIGA_MODE ) == AM_COUNT
 	           && std::strcmp( plugin.GetParamElementName( Genlock::PT_AMIGA_MODE, 0 ), "Lores" ) == 0
@@ -2750,6 +2932,610 @@ int runMutation()
 		Check( outcome.pass, "and the unmutated text through the same hook passes it" + ( outcome.pass ? std::string()
 		                                                                                                : " -- " + outcome.firstFailure ) );
 	}
+	return failures == 0 ? 0 : 1;
+}
+
+//---------------------------------------------------------------------------
+// --alpha
+//
+// This layer's transparency. Resolume hands a mixer premultiplied inputs, and
+// a layer with alpha -- a text block, a PNG, a clip smaller than the
+// composition -- is the ordinary case. Before this check existed a
+// transparent pixel keyed as BLACK (the un-premultiply's guess), black is not
+// colour 0, so the fill won -- and the fill there is nothing: the layer
+// below vanished wherever this one was clear.
+//---------------------------------------------------------------------------
+
+/// The shipped fragment shader with its alpha path cut out: the condition
+/// that routes a non-opaque sample to keyedWithAlpha made always true, so
+/// every pixel takes the opaque branch -- which is, verbatim, the arithmetic
+/// the plugin did before the alpha path existed. Empty if the site is not
+/// there exactly once.
+std::string shaderWithoutAlphaPath()
+{
+	const std::string shipped = kGenlockShader;
+	const std::string site    = "if( keyPix.a >= 1.0 && fillPix.a >= 1.0 )";
+	const size_t at           = shipped.find( site );
+	if( at == std::string::npos || shipped.find( site, at + 1 ) != std::string::npos )
+		return {};
+	std::string variant = shipped;
+	variant.replace( at, site.size(), "if( true )" );
+	return variant;
+}
+
+/// The plugin's defaults for everything the alpha checks rely on, said out
+/// loud so a changed default fails here rather than moving a measurement.
+void setUpAlphaRig( Rig& rig )
+{
+	rig.Set( "Key Source", 0.0f );//Colour 0: the only key Arena exposes
+	rig.Set( "Key Colour Red", 0.0f );
+	rig.Set( "Key Colour Green", 0.333f );
+	rig.Set( "Key Colour Blue", 0.667f );
+	rig.Set( "Tolerance", 0.12f );
+	rig.Set( "Softness", 0.06f );
+	rig.Set( "Invert", 0.0f );
+	rig.Set( "Amiga Mode", 0.0f );
+	rig.Set( "Key Delay", delayParam( -1.0 ) );
+	rig.Set( "Clock Error", 0.30f );
+	rig.Set( "Crawl Rate", 0.25f );
+	rig.Set( "Crawl Wrap", 0.0f );
+	rig.Set( "Sync Quality", 1.0f );
+	rig.Set( "Fader", 1.0f );
+	rig.Set( "Fringe", 0.35f );
+	rig.Set( "Opacity", 1.0f );
+}
+
+struct AlphaScene
+{
+	float keyDelayPx  = -1.0f;
+	float crawlRate   = 0.25f;//unity: the default crawl
+	float syncQuality = 1.0f;
+	float fringe      = 0.35f;
+};
+
+/// Frames 0..count-1 of `src` over `dest` through one rig. `fragment`, if
+/// set, is compiled instead of the shipped shader.
+std::vector< Image > renderAlpha( int width, int height, const Image& dest, const Image& src, const AlphaScene& s, int count,
+                                  const char* fragment = nullptr )
+{
+	g_fragmentForNextRig = fragment;
+	Rig rig;
+	const bool ready     = rig.Init( width, height );
+	g_fragmentForNextRig = nullptr;
+	if( !ready )
+		return {};
+	rig.UploadDest( dest );
+	rig.UploadSrc( src );
+	setUpAlphaRig( rig );
+	rig.Set( "Key Delay", delayParam( s.keyDelayPx ) );
+	rig.Set( "Crawl Rate", s.crawlRate );
+	rig.Set( "Sync Quality", s.syncQuality );
+	rig.Set( "Fringe", s.fringe );
+	std::vector< Image > frames;
+	for( int frame = 0; frame < count; ++frame )
+	{
+		if( !rig.Render( frame ) )
+			return {};
+		frames.push_back( rig.Pixels() );
+	}
+	return frames;
+}
+
+/// Bytes, over every frame, that differ from the layer below at pixels this
+/// layer leaves fully transparent for `reach` texels either side along the
+/// row -- out of range of the delayed key and the crawl, so they are video
+/// and nothing else.
+long bytesOffDestWhereClear( const std::vector< Image >& frames, const Image& dest, const Image& src, int width, int height,
+                             int reach, long& pixelsMeasured )
+{
+	long off       = 0;
+	pixelsMeasured = 0;
+	for( int y = 0; y < height; ++y )
+		for( int x = 0; x < width; ++x )
+		{
+			bool clear = true;
+			for( int dx = -reach; dx <= reach && clear; ++dx )
+			{
+				const int sx = std::clamp( x + dx, 0, width - 1 );
+				clear        = src[ ( static_cast< size_t >( y ) * width + sx ) * 4 + 3 ] == 0;
+			}
+			if( !clear )
+				continue;
+			++pixelsMeasured;
+			const size_t at = ( static_cast< size_t >( y ) * width + x ) * 4;
+			for( const Image& f : frames )
+				for( int c = 0; c < 4; ++c )
+					off += f[ at + c ] != dest[ at + c ];
+		}
+	return off;
+}
+
+int alphaAt( int width, int height )
+{
+	std::printf( "\n  -- %dx%d\n", width, height );
+	const double pxPerAmiga = static_cast< double >( width ) / kAmigaLoresWidth;
+	const Image video       = videoCard( width, height );
+	const AlphaCard clear   = alphaCard( width, height, false, true );
+	const AlphaCard clearNoHalf = alphaCard( width, height, false, false );
+	const AlphaCard onKey   = alphaCard( width, height, true, false );
+	const int frames        = 30;
+
+	//The reach of the key at the defaults: Key Delay -1 lores pixel plus a
+	//crawl wrapped at one, in texels of this raster, plus one texel for the
+	//filter's footprint at a fractional offset and one to spare.
+	const int reach = static_cast< int >( std::ceil( ( 1.0 + kCrawlWrapMinAmigaPx ) * pxPerAmiga ) ) + 2;
+
+	//1. Where this layer is clear, the output IS the layer below, byte for
+	//   byte, every frame of a moving crawl. Exact, not a tolerance: there
+	//   both samples' alpha is exactly 0, so the computer's share is exactly
+	//   0, and `picture*0 + rest*0 + video*1` is video in IEEE-754 and under
+	//   FMA contraction alike.
+	AlphaScene defaults;
+	const std::vector< Image > moving = renderAlpha( width, height, video, clear.image, defaults, frames );
+	if( moving.empty() )
+	{
+		Check( false, "the alpha card renders" );
+		return 1;
+	}
+	long measured = 0;
+	const long off = bytesOffDestWhereClear( moving, video, clear.image, width, height, reach, measured );
+	Check( measured > width * height / 4 && off == 0,
+	       fmt( "where this layer is clear the layer below shows, exactly: %.0f bytes off over %.0f pixels", off, measured )
+	           + fmt( " x %.0f frames, %.0f texels from anything drawn", frames, reach ) );
+
+	//2. With an opaque layer below, the output is opaque everywhere, whatever
+	//   this layer's alpha -- a mixer that leaves alpha below 1 there hands
+	//   the composition a hole.
+	long holes = 0;
+	for( const Image& f : moving )
+		for( size_t i = 3; i < f.size(); i += 4 )
+			holes += f[ i ] != 255;
+	Check( holes == 0, fmt( "over an opaque layer below the output is opaque: %.0f pixels with alpha under 255", holes ) );
+
+	//3. A half-transparent pixel composites OVER the video, by its own alpha:
+	//   premultiplied fill plus video times (1 - alpha). At Key Delay 0 with
+	//   the crawl frozen the key and the fill are the same sample, so this is
+	//   the plain composite; one code is the readback's floor.
+	AlphaScene still;
+	still.keyDelayPx = 0.0f;
+	still.crawlRate  = 0.0f;
+	const std::vector< Image > half = renderAlpha( width, height, video, clear.image, still, 1 );
+	double worstHalf = 0.0;
+	if( !half.empty() )
+		for( int y = clear.blockY0 + 2; y < clear.blockY1 - 2; ++y )
+			for( int x = clear.halfX0 + 2; x < clear.halfX1 - 2; ++x )
+			{
+				const size_t at = ( static_cast< size_t >( y ) * width + x ) * 4;
+				for( int c = 0; c < 4; ++c )
+				{
+					const double a    = 128.0 / 255.0;
+					const double want = c < 3 ? 128.0 + video[ at + c ] * ( 1.0 - a ) : 255.0;
+					worstHalf         = std::max( worstHalf, std::fabs( half[ 0 ][ at + c ] - want ) );
+				}
+			}
+	Check( !half.empty() && worstHalf <= 1.0,
+	       fmt( "a half-transparent pixel composites over the video by its alpha: worst %.1f codes, tolerance 1", worstHalf ) );
+
+	//4. A see-through background keys exactly as a Key Colour one does: the
+	//   fringe where the key asks for the computer over a pixel nobody drew
+	//   is colour 0, and the video cuts in on the other side, at whole-pixel
+	//   delays either way and with the Edge Tint on. Crawl frozen, so every
+	//   offset is whole texels; one code covers the two paths' rounding
+	//   (Key Colour 0.333 against the card's 85/255).
+	const float delays[] = { -1.0f, -8.0f, 3.0f };
+	int worstKeyed = 0;
+	long drawn     = 0;
+	for( float d : delays )
+	{
+		AlphaScene s;
+		s.keyDelayPx = d;
+		s.crawlRate  = 0.0f;
+		const std::vector< Image > a = renderAlpha( width, height, video, clearNoHalf.image, s, 1 );
+		const std::vector< Image > b = renderAlpha( width, height, video, onKey.image, s, 1 );
+		if( a.empty() || b.empty() )
+		{
+			worstKeyed = 255;
+			continue;
+		}
+		worstKeyed = std::max( worstKeyed, maxByteDifference( a[ 0 ], b[ 0 ] ) );
+		for( size_t i = 0; i < a[ 0 ].size(); ++i )
+			drawn += a[ 0 ][ i ] != video[ i ];
+	}
+	Check( worstKeyed <= 1 && drawn > 0,
+	       fmt( "a clear background keys exactly as a Key Colour one, at Key Delay -1, -8 and +3: worst %.0f codes, tolerance 1", worstKeyed )
+	           + fmt( " (%.0f bytes of graphic and fringe in it)", drawn ) );
+
+	//   And the fringe really is colour 0: the band left of the white block,
+	//   one Amiga pixel wide at Key Delay -1, with Fringe off.
+	{
+		AlphaScene s;
+		s.crawlRate = 0.0f;
+		s.fringe    = 0.0f;
+		const std::vector< Image > f = renderAlpha( width, height, video, clearNoHalf.image, s, 1 );
+		const int band               = static_cast< int >( std::lround( pxPerAmiga ) );
+		long offColour0 = 0, offVideo = 0;
+		if( !f.empty() )
+			for( int y = clearNoHalf.blockY0; y < clearNoHalf.blockY1; ++y )
+				for( int i = 0; i < band; ++i )
+				{
+					const Rgb left  = pixelAt( f[ 0 ], width, clearNoHalf.blockX0 - 1 - i, y );
+					offColour0     += l1( left, kColour0 ) != 0;
+					const int x     = clearNoHalf.blockX1 - 1 - i;
+					const size_t at = ( static_cast< size_t >( y ) * width + x ) * 4;
+					for( int c = 0; c < 4; ++c )
+						offVideo += f[ 0 ][ at + c ] != video[ at + c ];
+				}
+		Check( !f.empty() && offColour0 == 0 && offVideo == 0,
+		       fmt( "the fringe over a clear background is Key Colour (%.0f pixels off #0055AA) and the video cuts in on the far edge (%.0f bytes off)",
+		            offColour0, offVideo )
+		           + fmt( ", %.0f texels each", band ) );
+	}
+
+	//5. Premultiplied out, over a layer below that is itself clear: no
+	//   output colour exceeds its own alpha, with the crawl, the roll and the
+	//   tear all running.
+	{
+		const Image nothing( static_cast< size_t >( width ) * height * 4, 0 );
+		AlphaScene s;
+		s.syncQuality = 0.2f;
+		const std::vector< Image > f = renderAlpha( width, height, nothing, clear.image, s, frames );
+		int worstOver = 255;
+		if( !f.empty() )
+		{
+			worstOver = -255;
+			for( const Image& image : f )
+				for( size_t i = 0; i < image.size(); i += 4 )
+					worstOver = std::max( worstOver, std::max( { image[ i ], image[ i + 1 ], image[ i + 2 ] } ) - image[ i + 3 ] );
+		}
+		Check( worstOver <= 0, fmt( "no output colour exceeds its alpha over a clear layer below (worst excess %.0f codes)", worstOver ) );
+	}
+
+	//6. The negative control, and the guarantee about opaque layers. The
+	//   shipped shader with its alpha path cut out IS the old arithmetic.
+	//   It must fail claim 1 -- so the claim can fail -- and it must render
+	//   an opaque layer byte for byte as the shipped shader does, over
+	//   frames that crawl, roll, tear, dissolve and resample.
+	const std::string old = shaderWithoutAlphaPath();
+	Check( !old.empty(), "the alpha path's branch occurs exactly once in the shipped shader" );
+	if( old.empty() )
+		return 1;
+	{
+		const std::vector< Image > f = renderAlpha( width, height, video, clear.image, defaults, frames, old.c_str() );
+		long m = 0;
+		const long o = f.empty() ? 0 : bytesOffDestWhereClear( f, video, clear.image, width, height, reach, m );
+		Check( !f.empty() && o > 0, fmt( "negative control: without the alpha path, claim 1 fails (%.0f bytes off)", o ) );
+	}
+	{
+		struct Opaque
+		{
+			const char* what;
+			Image src;
+			AlphaScene s;
+			float fader, dissolve, clock, wrap;
+		};
+		AlphaScene rolling;
+		rolling.keyDelayPx  = -6.0f;
+		rolling.syncQuality = 0.2f;
+		AlphaScene fractional;
+		fractional.keyDelayPx = -3.5f;
+		const Opaque scenes[] = {
+			{ "the Amiga card at the defaults", amigaCard( width, height ), defaults, 1.0f, 0.5f, 0.30f, 0.0f },
+			{ "rolling, torn and dissolving", amigaCard( width, height ), rolling, 2.0f, 0.6f, 0.7f, 0.5f },
+			{ "the edge card at a fractional delay", edgeCard( width, height, 0.5 ), fractional, 1.0f, 0.5f, 0.9f, 1.0f },
+		};
+		long differing = 0;
+		int compared   = 0;
+		for( const Opaque& o : scenes )
+		{
+			std::vector< Image > runs[ 2 ];
+			for( int which = 0; which < 2; ++which )
+			{
+				g_fragmentForNextRig = which == 0 ? nullptr : old.c_str();
+				Rig rig;
+				const bool ready     = rig.Init( width, height );
+				g_fragmentForNextRig = nullptr;
+				if( !ready )
+					return 1;
+				rig.UploadDest( video );
+				rig.UploadSrc( o.src );
+				setUpAlphaRig( rig );
+				rig.Set( "Key Delay", delayParam( o.s.keyDelayPx ) );
+				rig.Set( "Sync Quality", o.s.syncQuality );
+				rig.Set( "Fader", o.fader );
+				rig.Set( "Dissolve", o.dissolve );
+				rig.Set( "Clock Error", o.clock );
+				rig.Set( "Crawl Wrap", o.wrap );
+				for( int frame = 0; frame < frames; ++frame )
+				{
+					if( !rig.Render( frame ) )
+						return 1;
+					runs[ which ].push_back( rig.Pixels() );
+				}
+			}
+			for( int frame = 0; frame < frames; ++frame )
+			{
+				++compared;
+				for( size_t i = 0; i < runs[ 0 ][ frame ].size(); ++i )
+					differing += runs[ 0 ][ frame ][ i ] != runs[ 1 ][ frame ][ i ];
+			}
+		}
+		Check( differing == 0, fmt( "an opaque layer renders the old arithmetic's bytes: %.0f bytes differ over %.0f frames of three scenes",
+		                            differing, compared ) );
+	}
+	return 0;
+}
+
+int runAlpha()
+{
+	std::printf( "this layer's transparency: clear is video, soft edges composite, the fringe is colour 0\n" );
+	alphaAt( 640, 360 );
+	alphaAt( 320, 180 );
+	return failures == 0 ? 0 : 1;
+}
+
+//---------------------------------------------------------------------------
+// --state
+//
+// The plugin shares the host's GL context. Whatever it binds it must hand
+// back as it found it -- not as 0, which is what every ffglex::Scoped*
+// leaves behind.
+//---------------------------------------------------------------------------
+
+/// A program the host might have bound: linked, and nothing to do with ours.
+GLuint hostProgram()
+{
+	const char* vs = "#version 410 core\nvoid main() { gl_Position = vec4( 0.0 ); }\n";
+	const char* fs = "#version 410 core\nout vec4 c;\nvoid main() { c = vec4( 1.0 ); }\n";
+	GLuint v = glCreateShader( GL_VERTEX_SHADER ), f = glCreateShader( GL_FRAGMENT_SHADER );
+	glShaderSource( v, 1, &vs, nullptr );
+	glShaderSource( f, 1, &fs, nullptr );
+	glCompileShader( v );
+	glCompileShader( f );
+	GLuint p = glCreateProgram();
+	glAttachShader( p, v );
+	glAttachShader( p, f );
+	glLinkProgram( p );
+	glDeleteShader( v );
+	glDeleteShader( f );
+	GLint linked = 0;
+	glGetProgramiv( p, GL_LINK_STATUS, &linked );
+	return linked ? p : 0;
+}
+
+struct HostGL
+{
+	GLuint program = 0, vertexArray = 0, arrayBuffer = 0;
+	GLuint textures[ 3 ] = {};
+	GLuint fbo = 0;
+	int width = 0, height = 0;
+
+	bool Create( GLuint framebuffer, int w, int h )
+	{
+		program = hostProgram();
+		glGenVertexArrays( 1, &vertexArray );
+		glGenBuffers( 1, &arrayBuffer );
+		for( GLuint& t : textures )
+			t = makeTexture( 4, 4, nullptr );
+		fbo    = framebuffer;
+		width  = w;
+		height = h;
+		return program != 0 && vertexArray != 0 && arrayBuffer != 0;
+	}
+
+	/// Everything a host could plausibly have left bound, none of it 0 or
+	/// default: a third unit active, textures on units 0, 1 and 2, blending
+	/// on, and pixel-store alignments of 2.
+	void Bind() const
+	{
+		glBindFramebuffer( GL_FRAMEBUFFER, fbo );
+		glViewport( 0, 0, width, height );
+		glClearColor( 0.2f, 0.3f, 0.4f, 0.5f );
+		glEnable( GL_BLEND );
+		glBlendFuncSeparate( GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ZERO );
+		glPixelStorei( GL_PACK_ALIGNMENT, 2 );
+		glPixelStorei( GL_UNPACK_ALIGNMENT, 2 );
+		for( int u = 0; u < 3; ++u )
+		{
+			glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + u ) );
+			glBindTexture( GL_TEXTURE_2D, textures[ u ] );
+		}
+		glActiveTexture( GL_TEXTURE2 );
+		glUseProgram( program );
+		glBindVertexArray( vertexArray );
+		glBindBuffer( GL_ARRAY_BUFFER, arrayBuffer );
+	}
+
+	/// What is different from what Bind() left, by name.
+	std::string Differences() const
+	{
+		std::string what;
+		const auto expect = [ & ]( bool ok, const char* name ) {
+			if( !ok )
+				what += std::string( " " ) + name;
+		};
+		GLint v[ 4 ] = {}, i = 0;
+		GLfloat clear[ 4 ] = {};
+		glGetIntegerv( GL_CURRENT_PROGRAM, &i );
+		expect( i == static_cast< GLint >( program ), "program" );
+		glGetIntegerv( GL_ACTIVE_TEXTURE, &i );
+		expect( i == GL_TEXTURE2, "active-unit" );
+		glGetIntegerv( GL_VERTEX_ARRAY_BINDING, &i );
+		expect( i == static_cast< GLint >( vertexArray ), "vertex-array" );
+		glGetIntegerv( GL_ARRAY_BUFFER_BINDING, &i );
+		expect( i == static_cast< GLint >( arrayBuffer ), "array-buffer" );
+		glGetIntegerv( GL_FRAMEBUFFER_BINDING, &i );
+		expect( i == static_cast< GLint >( fbo ), "framebuffer" );
+		glGetIntegerv( GL_VIEWPORT, v );
+		expect( v[ 0 ] == 0 && v[ 1 ] == 0 && v[ 2 ] == width && v[ 3 ] == height, "viewport" );
+		glGetFloatv( GL_COLOR_CLEAR_VALUE, clear );
+		expect( clear[ 0 ] == 0.2f && clear[ 1 ] == 0.3f && clear[ 2 ] == 0.4f && clear[ 3 ] == 0.5f, "clear-colour" );
+		GLint src = 0, dst = 0;
+		glGetIntegerv( GL_BLEND_SRC_RGB, &src );
+		glGetIntegerv( GL_BLEND_DST_RGB, &dst );
+		expect( glIsEnabled( GL_BLEND ) && src == GL_ONE && dst == GL_ONE_MINUS_SRC_ALPHA, "blend" );
+		glGetIntegerv( GL_PACK_ALIGNMENT, &i );
+		expect( i == 2, "pack-alignment" );
+		glGetIntegerv( GL_UNPACK_ALIGNMENT, &i );
+		expect( i == 2, "unpack-alignment" );
+		const char* unitNames[ 3 ] = { "texture-unit-0", "texture-unit-1", "texture-unit-2" };
+		for( int u = 0; u < 3; ++u )
+		{
+			glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + u ) );
+			glGetIntegerv( GL_TEXTURE_BINDING_2D, &i );
+			expect( i == static_cast< GLint >( textures[ u ] ), unitNames[ u ] );
+		}
+		glActiveTexture( GL_TEXTURE2 );
+		return what;
+	}
+
+	void Release()
+	{
+		glDisable( GL_BLEND );
+		glPixelStorei( GL_PACK_ALIGNMENT, 4 );
+		glPixelStorei( GL_UNPACK_ALIGNMENT, 4 );
+		glActiveTexture( GL_TEXTURE0 );
+		glUseProgram( 0 );
+		glBindVertexArray( 0 );
+		glBindBuffer( GL_ARRAY_BUFFER, 0 );
+		for( int u = 0; u < 3; ++u )
+		{
+			glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + u ) );
+			glBindTexture( GL_TEXTURE_2D, 0 );
+		}
+		glActiveTexture( GL_TEXTURE0 );
+		glDeleteTextures( 3, textures );
+		glDeleteBuffers( 1, &arrayBuffer );
+		glDeleteVertexArrays( 1, &vertexArray );
+		glDeleteProgram( program );
+	}
+};
+
+int runState()
+{
+	std::printf( "the GL state the host hands over is the state it gets back\n\n" );
+	const int width = 320, height = 180;
+
+	//InitGL: the shader compile and FFGLScreenQuad::Initialise, which binds
+	//and clears a VAO and GL_ARRAY_BUFFER.
+	{
+		GLuint fbo = 0, target = makeTexture( width, height, nullptr );
+		glGenFramebuffers( 1, &fbo );
+		glBindFramebuffer( GL_FRAMEBUFFER, fbo );
+		glFramebufferTexture2D( GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target, 0 );
+		HostGL host;
+		Check( host.Create( fbo, width, height ), "a host program, vertex array and textures to leave bound" );
+		Genlock plugin;
+		FFGLViewportStruct viewport = {};
+		viewport.width              = width;
+		viewport.height             = height;
+		host.Bind();
+		const bool ok       = plugin.InitGL( &viewport ) == FF_SUCCESS;
+		const std::string d = host.Differences();
+		Check( ok && d.empty(), "InitGL hands every binding back as it found it (wrong:" + ( d.empty() ? std::string( " none" ) : d ) + ")" );
+		host.Release();
+		plugin.DeInitGL();
+		glBindFramebuffer( GL_FRAMEBUFFER, 0 );
+		glDeleteFramebuffers( 1, &fbo );
+		glDeleteTextures( 1, &target );
+	}
+
+	//ProcessOpenGL, six frames, rolling so every uniform path is live. Both
+	//inputs bound on the units the host's own textures were on.
+	{
+		Rig rig;
+		if( !rig.Init( width, height ) )
+			return 1;
+		rig.UploadDest( videoCard( width, height ) );
+		rig.UploadSrc( amigaCard( width, height ) );
+		rig.Set( "Sync Quality", 0.2f );
+		HostGL host;
+		Check( host.Create( rig.outputFBO, width, height ), "and again for ProcessOpenGL" );
+		std::string wrong;
+		int bad = 0;
+		for( int frame = 0; frame < 6; ++frame )
+		{
+			rig.plugin.SetTime( frame / 60.0 );
+			host.Bind();
+			const bool ok       = rig.plugin.ProcessOpenGL( &rig.process ) == FF_SUCCESS;
+			const std::string d = host.Differences();
+			if( !ok || !d.empty() )
+			{
+				++bad;
+				if( wrong.empty() )
+					wrong = ok ? d : " ProcessOpenGL failed";
+			}
+		}
+		Check( bad == 0, fmt( "six frames of ProcessOpenGL hand every binding back as they found it (%.0f frames wrong:", bad )
+		                     + ( wrong.empty() ? std::string( " none" ) : wrong ) + ")" );
+		host.Release();
+	}
+	return failures == 0 ? 0 : 1;
+}
+
+//---------------------------------------------------------------------------
+// --clock
+//
+// Every other check DECLARES the clock's unit, so none of them sees the
+// frames before the plugin has worked it out -- which in Resolume is every
+// instance's first few frames, with SetTime in milliseconds at a host time
+// that is anything but zero (88,113,550 ms a minute after a Mac Arena 7.29
+// launched, 2026-11-28).
+//---------------------------------------------------------------------------
+int clockRun( const char* unitName, double scale, double hostStartSeconds )
+{
+	const int width = 160, height = 90, frames = 24;
+	const double fps = 60.0;
+	Rig rig;
+	if( !rig.Init( width, height ) )
+		return 1;
+	rig.UploadDest( videoCard( width, height ) );
+	rig.UploadSrc( amigaCard( width, height ) );
+	rig.plugin.SetClockScaleForTest( 0.0 );//undecided: let the plugin vote, as in a host
+
+	//Real time has to pass: the unit is voted on the host's step against a
+	//real clock. Paced at 60 fps.
+	std::vector< double > elapsed;
+	const auto start = std::chrono::steady_clock::now();
+	for( int frame = 0; frame < frames; ++frame )
+	{
+		std::this_thread::sleep_until( start + std::chrono::microseconds( static_cast< long long >( frame * 1e6 / fps ) ) );
+		rig.plugin.SetTime( ( hostStartSeconds + frame / fps ) / scale );
+		glBindFramebuffer( GL_FRAMEBUFFER, rig.outputFBO );
+		glViewport( 0, 0, width, height );
+		if( rig.plugin.ProcessOpenGL( &rig.process ) != FF_SUCCESS )
+			return 1;
+		elapsed.push_back( rig.plugin.TimingsForTest().elapsedSeconds );
+	}
+
+	double biggest = 0.0, smallest = 1e300;
+	for( int i = 1; i < frames; ++i )
+	{
+		biggest  = std::max( biggest, elapsed[ i ] - elapsed[ i - 1 ] );
+		smallest = std::min( smallest, elapsed[ i ] - elapsed[ i - 1 ] );
+	}
+	//The last five steps on the HOST's clock, exactly: proof the unit was
+	//settled and the host's time is what drives it, so the two claims above
+	//cannot pass on a plugin that simply ignored SetTime.
+	double worstTail = 0.0;
+	for( int i = frames - 5; i < frames; ++i )
+		worstTail = std::max( worstTail, std::fabs( ( elapsed[ i ] - elapsed[ i - 1 ] ) - 1.0 / fps ) );
+
+	//Every step is one frame of a clock: never backwards, and never more
+	//than a quarter of a second (fifteen frames, for a scheduler's worst).
+	Check( smallest >= 0.0 && biggest <= 0.25,
+	       std::string( unitName ) + fmt( ": the clock never jumps while its unit is worked out (steps %.4f to %.4f s)", smallest, biggest ) );
+	Check( elapsed.back() <= frames / fps + 0.25,
+	       std::string( unitName ) + fmt( ": elapsed is the instance's own time, %.3f s after %.0f frames", elapsed.back(), frames )
+	           + fmt( ", not the host's %.0f s", hostStartSeconds ) );
+	Check( worstTail <= 1e-9, std::string( unitName ) + fmt( ": and it runs on the host's clock once settled (last steps %.1e s off 1/60)", worstTail ) );
+	return 0;
+}
+
+int runClock()
+{
+	std::printf( "the clock's unit is worked out without the clock jumping\n\n" );
+	clockRun( "milliseconds (Resolume)", 0.001, 88113.55 );
+	clockRun( "seconds", 1.0, 88113.55 );
 	return failures == 0 ? 0 : 1;
 }
 
@@ -3062,10 +3848,11 @@ void usage()
 		"  --out PATH        render both inputs through the plugin (default /tmp/genlock.png)\n"
 		"  --input-a NAME    the DEST generator, i.e. the layer below (default video)\n"
 		"  --input-b NAME    the SRC generator, i.e. this layer (default amiga)\n"
-		"                    video | amiga | quads-a | quads-b | edge | bar | colour0 | flat\n"
+		"                    video | amiga | alpha | quads-a | quads-b | edge | bar | colour0 | flat\n"
 		"  --card PATH       write input B alone, ungenlocked\n"
 		"  --size WxH        picture size (default 1280x720); --width N / --height N also work\n"
 		"  --frames N        frames to render before reading back (default 1)\n"
+		"  --repeat N        draw every frame N times at the same host time, as Resolume does (default 1)\n"
 		"  --fps N           synthetic frame rate driving the two clocks (default 60)\n"
 		"  --set \"Name=V\"    set a parameter by its display name. Repeatable.\n"
 		"  --list            print every parameter, its kind, default and range, then exit\n"
@@ -3074,10 +3861,13 @@ void usage()
 		"  --delay           the key lags the fill by exactly the stated delay\n"
 		"  --crawl           the delay walks at the rate the clock error predicts\n"
 		"  --roll            the overlay rolls at the stated rate and wraps, at two rasters\n"
-		"  --fader           at Video the output IS Dest\n"
+		"  --fader           at Video the output IS Dest; the layer's fader IS Dissolve\n"
 		"  --modes           Amiga Mode and Crawl Wrap: what scales, what does not, at two rasters\n"
-		"  --defaults        the new controls' defaults reproduce the old behaviour exactly\n"
+		"  --defaults        the defaults reproduce the old behaviour; id 0 is Dissolve\n"
 		"  --mutation        one character of the shipped GLSL, changed, fails a check\n"
+		"  --alpha           this layer's transparency: clear is video, soft edges composite, at two rasters\n"
+		"  --state           every GL binding the plugin touches is handed back as the host left it\n"
+		"  --clock           an undeclared ms clock at Arena's offset: the unit settles without a jump\n"
 		"  --bench           time ProcessOpenGL at 720p through 4K\n"
 		"  --pipe            raw RGBA Dest frames on stdin, raw RGBA frames on stdout\n"
 		"  --pipe-src PATH   raw RGBA Src frames for --pipe (a file or FIFO); default: --input-b, held\n"
@@ -3095,6 +3885,7 @@ int main( int argc, char** argv )
 	std::string inputB = "amiga";
 	int width = 1280, height = 720;
 	int frames  = 1;
+	int repeat  = 1;
 	double fps  = 60.0;
 	bool wantList = false, wantBench = false, wantPipe = false;
 	std::string scriptPath, srcPath;
@@ -3138,6 +3929,8 @@ int main( int argc, char** argv )
 			height = std::atoi( argv[ ++i ] );
 		else if( argument == "--frames" && hasNext )
 			frames = std::atoi( argv[ ++i ] );
+		else if( argument == "--repeat" && hasNext )
+			repeat = std::atoi( argv[ ++i ] );
 		else if( argument == "--fps" && hasNext )
 			fps = std::strtod( argv[ ++i ], nullptr );
 		else if( argument == "--set" && hasNext )
@@ -3166,7 +3959,8 @@ int main( int argc, char** argv )
 		}
 		else if( argument == "--names" || argument == "--mixer" || argument == "--delay"
 		         || argument == "--crawl" || argument == "--roll" || argument == "--fader" || argument == "--modes"
-		         || argument == "--defaults" || argument == "--mutation" )
+		         || argument == "--defaults" || argument == "--mutation" || argument == "--alpha"
+		         || argument == "--state" || argument == "--clock" )
 			check = argument;
 		else
 		{
@@ -3176,9 +3970,9 @@ int main( int argc, char** argv )
 		}
 	}
 
-	if( width <= 0 || height <= 0 || frames <= 0 || fps <= 0.0 )
+	if( width <= 0 || height <= 0 || frames <= 0 || repeat <= 0 || fps <= 0.0 )
 	{
-		std::fprintf( stderr, "width, height, frames and fps must all be positive\n" );
+		std::fprintf( stderr, "width, height, frames, repeat and fps must all be positive\n" );
 		return 2;
 	}
 
@@ -3223,6 +4017,12 @@ int main( int argc, char** argv )
 		result = runDefaults();
 	else if( check == "--mutation" )
 		result = runMutation();
+	else if( check == "--alpha" )
+		result = runAlpha();
+	else if( check == "--state" )
+		result = runState();
+	else if( check == "--clock" )
+		result = runClock();
 	else if( wantBench )
 		result = runBench( frames > 1 ? frames : 60, fps );
 	else if( wantPipe )
@@ -3247,7 +4047,7 @@ int main( int argc, char** argv )
 			}
 		}
 
-		if( !rig.RenderFrames( frames, fps ) )
+		if( !rig.RenderFrames( frames, fps, repeat ) )
 		{
 			std::fprintf( stderr, "ProcessOpenGL failed\n" );
 			result = 1;
@@ -3258,7 +4058,7 @@ int main( int argc, char** argv )
 			result = 1;
 		}
 		else
-			std::printf( "wrote %s (%dx%d, %d frames, A=%s B=%s)\n", outPath.c_str(), width, height, frames,
+			std::printf( "wrote %s (%dx%d, %d frames x %d, A=%s B=%s)\n", outPath.c_str(), width, height, frames, repeat,
 			             inputA.c_str(), inputB.c_str() );
 	}
 

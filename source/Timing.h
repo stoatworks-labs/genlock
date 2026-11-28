@@ -16,9 +16,12 @@
       six days -- a 32-bit float can no longer represent consecutive
       milliseconds at all. Anything computed from an absolute host time in
       float stops moving. So time here is kept **frame-relative**: the first
-      settled reading becomes the epoch, everything downstream is `now -
-      epoch`, and the reduction to a phase happens in **double** before any
-      float ever sees it.
+      reading becomes the epoch, everything downstream is `now - epoch`, and
+      the reduction to a phase happens in **double** before any float ever
+      sees it. Until the unit is settled that reading is the wall clock's, so
+      the epoch is moved on the frame the host's clock takes over, and
+      `elapsed` carries on from where it was instead of jumping to the
+      host's absolute time.
 
     What the shader is handed is never a time. It is a phase already reduced
     into its own period -- under Crawl Wrap for the crawl, under one
@@ -87,6 +90,7 @@ private:
 	double scale_      = 0.0;
 	double epoch_      = 0.0;
 	bool epochSet_     = false;
+	bool epochHost_    = false;///< whether the epoch is on the host's clock or the wall's
 	int secondsVotes_  = 0;
 	int millisVotes_   = 0;
 	double elapsed     = 0.0;

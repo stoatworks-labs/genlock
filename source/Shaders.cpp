@@ -133,6 +133,40 @@ float keyOf( vec4 s )
 	return mix( k, 1.0 - k, Invert );
 }
 
+//The composite where this layer is not opaque. Only reached when the key's
+//or the fill's sample has alpha below 1, so an opaque layer never runs it.
+//
+//An Amiga picture has no alpha: whatever the computer did not draw is colour
+//0. So a transparent pixel is VIDEO, as colour 0 is -- whatever colour the
+//un-premultiply in keyOf guesses for it -- and every verdict of the key is
+//scaled by how much of the pixel is there at all. Without this a transparent
+//pixel keyed as black, which is not colour 0, so the fill won, and the fill
+//there is nothing: the layer below vanished wherever this one was clear.
+//
+//`onKey` is how much of the pixel the delayed key hands to the computer and
+//`onFill` how much of THIS pixel is the computer's picture. Where they agree
+//this is the plain premultiplied composite, so a soft edge blends over the
+//video rather than over black. Where the key asks for less, the video cuts
+//in. Where it asks for more, the rest of this pixel lands on the video:
+//colour 0 where nothing was drawn (Key Colour under the Colour 0 key, black
+//under Luma and Alpha) plus whatever the key cut out of it. That is the same
+//fringe a graphic on an opaque Key Colour background gets, so a see-through
+//background keys exactly as a Key Colour one does.
+vec4 keyedWithAlpha( vec4 keyPix, vec4 fillPix, vec4 videoPix, float k, float aligned )
+{
+	float onKey  = keyPix.a * ( 1.0 - k );
+	float onFill = fillPix.a * ( 1.0 - aligned );
+
+	vec4 picture = fillPix * ( 1.0 - aligned );//premultiplied, alpha onFill
+	vec3 colour0 = KeySource < 0.5 ? KeyColour : vec3( 0.0 );
+	vec4 rest    = vec4( colour0 * ( 1.0 - fillPix.a ), 1.0 - fillPix.a ) + fillPix * aligned;//alpha 1 - onFill
+
+	float shown = onFill > 0.0 ? min( onKey / onFill, 1.0 ) : 0.0;
+	float spill = onKey > onFill ? ( onKey - onFill ) / ( 1.0 - onFill ) : 0.0;
+
+	return picture * shown + rest * spill + videoPix * ( 1.0 - onKey );
+}
+
 void main()
 {
 	vec4 videoPix = fetchDest( uv );
@@ -152,15 +186,27 @@ void main()
 	float k       = keyOf( keyPix );
 	float aligned = keyOf( fillPix );
 
-	vec4 keyed = mix( fillPix, videoPix, k );
+	//An opaque layer takes exactly the arithmetic it always has, so it
+	//renders the same bytes; `gltest --alpha` holds that.
+	vec4 keyed;
+	float disagree;
+	if( keyPix.a >= 1.0 && fillPix.a >= 1.0 )
+	{
+		keyed    = mix( fillPix, videoPix, k );
+		disagree = abs( k - aligned );
+	}
+	else
+	{
+		keyed    = keyedWithAlpha( keyPix, fillPix, videoPix, k, aligned );
+		disagree = abs( keyPix.a * ( 1.0 - k ) - fillPix.a * ( 1.0 - aligned ) );
+	}
 
 	//Where the delayed key and the fill disagree is the fringe. It is
 	//already visible without this -- the disagreement IS the artefact, and
 	//it shows as a band of the palette's colour 0 laid over the video, or
 	//as video cut into the fill, depending on the sign. What this adds is
 	//the chroma crosstalk that comes with it on real hardware.
-	float disagree = abs( k - aligned );
-	keyed.rgb      = mix( keyed.rgb, EdgeTint * keyed.a, Fringe * disagree );
+	keyed.rgb = mix( keyed.rgb, EdgeTint * keyed.a, Fringe * disagree );
 
 	vec4 result = videoPix;
 	if( FaderMode > 1.5 )

@@ -44,11 +44,14 @@
  * the per-input MaxUV handling the plugin exists to get right is not exercised.
  * The half-texel insets are each input's own.
  *
- * **Key Source is on the panel, although Arena hides it.** Arena 7.27.1 exposes
- * 25 of the 26 parameters and the missing one is Key Source, the first; in
- * Resolume the key is therefore always Colour 0. The plugin declares it, so it
- * is here, and its hint and the disclosure say that Luma and Alpha cannot be
- * reached in Resolume.
+ * **Dissolve is on the panel, although Arena hides it.** Arena does not show a
+ * mixer's first parameter. It used to be Key Source, which left the key stuck
+ * on Colour 0 in Resolume; the plugin now parks Dissolve there instead
+ * (`Genlock.h`), because the layer's opacity fader does the pot's job — Overlay
+ * with the layer at x renders Dissolve at x, byte for byte (`gltest --fader`).
+ * The plugin declares it, so it is here, and its hint and the disclosure say
+ * what it is in Resolume. The panel is in the plugin's order, so the Fader
+ * group, which came to the front with it, is first.
  *
  * **Opacity is a slider here and the layer's fader there.** Arena binds a
  * mixer parameter named `Opacity` to the layer's opacity fader and ignores
@@ -191,6 +194,40 @@ float keyOf( vec4 s )
 	return mix( k, 1.0 - k, Invert );
 }
 
+//The composite where this layer is not opaque. Only reached when the key's
+//or the fill's sample has alpha below 1, so an opaque layer never runs it.
+//
+//An Amiga picture has no alpha: whatever the computer did not draw is colour
+//0. So a transparent pixel is VIDEO, as colour 0 is -- whatever colour the
+//un-premultiply in keyOf guesses for it -- and every verdict of the key is
+//scaled by how much of the pixel is there at all. Without this a transparent
+//pixel keyed as black, which is not colour 0, so the fill won, and the fill
+//there is nothing: the layer below vanished wherever this one was clear.
+//
+//\`onKey\` is how much of the pixel the delayed key hands to the computer and
+//\`onFill\` how much of THIS pixel is the computer's picture. Where they agree
+//this is the plain premultiplied composite, so a soft edge blends over the
+//video rather than over black. Where the key asks for less, the video cuts
+//in. Where it asks for more, the rest of this pixel lands on the video:
+//colour 0 where nothing was drawn (Key Colour under the Colour 0 key, black
+//under Luma and Alpha) plus whatever the key cut out of it. That is the same
+//fringe a graphic on an opaque Key Colour background gets, so a see-through
+//background keys exactly as a Key Colour one does.
+vec4 keyedWithAlpha( vec4 keyPix, vec4 fillPix, vec4 videoPix, float k, float aligned )
+{
+	float onKey  = keyPix.a * ( 1.0 - k );
+	float onFill = fillPix.a * ( 1.0 - aligned );
+
+	vec4 picture = fillPix * ( 1.0 - aligned );//premultiplied, alpha onFill
+	vec3 colour0 = KeySource < 0.5 ? KeyColour : vec3( 0.0 );
+	vec4 rest    = vec4( colour0 * ( 1.0 - fillPix.a ), 1.0 - fillPix.a ) + fillPix * aligned;//alpha 1 - onFill
+
+	float shown = onFill > 0.0 ? min( onKey / onFill, 1.0 ) : 0.0;
+	float spill = onKey > onFill ? ( onKey - onFill ) / ( 1.0 - onFill ) : 0.0;
+
+	return picture * shown + rest * spill + videoPix * ( 1.0 - onKey );
+}
+
 void main()
 {
 	vec4 videoPix = fetchDest( uv );
@@ -210,15 +247,27 @@ void main()
 	float k       = keyOf( keyPix );
 	float aligned = keyOf( fillPix );
 
-	vec4 keyed = mix( fillPix, videoPix, k );
+	//An opaque layer takes exactly the arithmetic it always has, so it
+	//renders the same bytes; \`gltest --alpha\` holds that.
+	vec4 keyed;
+	float disagree;
+	if( keyPix.a >= 1.0 && fillPix.a >= 1.0 )
+	{
+		keyed    = mix( fillPix, videoPix, k );
+		disagree = abs( k - aligned );
+	}
+	else
+	{
+		keyed    = keyedWithAlpha( keyPix, fillPix, videoPix, k, aligned );
+		disagree = abs( keyPix.a * ( 1.0 - k ) - fillPix.a * ( 1.0 - aligned ) );
+	}
 
 	//Where the delayed key and the fill disagree is the fringe. It is
 	//already visible without this -- the disagreement IS the artefact, and
 	//it shows as a band of the palette's colour 0 laid over the video, or
 	//as video cut into the fill, depending on the sign. What this adds is
 	//the chroma crosstalk that comes with it on real hardware.
-	float disagree = abs( k - aligned );
-	keyed.rgb      = mix( keyed.rgb, EdgeTint * keyed.a, Fringe * disagree );
+	keyed.rgb = mix( keyed.rgb, EdgeTint * keyed.a, Fringe * disagree );
 
 	vec4 result = videoPix;
 	if( FaderMode > 1.5 )
@@ -479,8 +528,13 @@ const pct = (v) => `${Math.round(clamp01(v) * 100)}%`;
 const signedPx = (x) => `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(2)} px`;
 
 const PARAMS = [
+  { id: 'dissolve', name: 'Dissolve', type: 'standard', default: 0.5, group: 'Fader', display: pct,
+    hint: 'The dissolve pot. Only does anything with the Fader on Dissolve. In Resolume this control is not on the panel: Arena hides a mixer’s first parameter and this is it, so there the Dissolve position mixes at a half. For any other mix leave the Fader on Overlay and use the layer’s opacity fader, which renders the same picture.' },
+  { id: 'fader', name: 'Fader', type: 'option', elements: ['Video', 'Overlay', 'Dissolve'], default: 1, group: 'Fader',
+    hint: 'The hardware’s three-position switch. Video is the layer below untouched; Overlay is the keyed picture; Dissolve mixes the two with the pot above.' },
+
   { id: 'keySource', name: 'Key Source', type: 'option', elements: ['Colour 0', 'Luma', 'Alpha'], default: 0, group: 'Key',
-    hint: 'What the key is cut from. In Resolume this control is not reachable: Arena 7.27.1 exposes 25 of the plugin’s 26 parameters and hides this one, the first, so there the key is always Colour 0. It is here because the plugin declares it.' },
+    hint: 'What the key is cut from: the palette’s colour 0 (anything close to Key Colour), the picture’s luma (anything darker than Tolerance), or its alpha.' },
   { id: 'keyR', name: 'Key Colour', type: 'colour', default: 0.0, group: 'Key',
     hint: 'Key Colour Red, Green and Blue in the plugin, shown as one swatch as a host does. Workbench blue, #0055AA: the colour 0 a generation of Amigas booted to.' },
   { id: 'keyG', name: 'Key Colour Green', type: 'colour', default: 0.333, group: 'Key' },
@@ -513,11 +567,6 @@ const PARAMS = [
   { id: 'rollRate', name: 'Roll Rate', type: 'standard', default: 0.125, group: 'Timing',
     display: (v) => `${rollRateFromParam(v).toFixed(2)} /s`,
     hint: '0 to 4 rolls a second, once lock is lost. Does nothing while Sync Quality is at or above a half.' },
-
-  { id: 'fader', name: 'Fader', type: 'option', elements: ['Video', 'Overlay', 'Dissolve'], default: 1, group: 'Fader',
-    hint: 'The hardware’s three-position switch. Video is the layer below untouched; Overlay is the keyed picture; Dissolve mixes the two with the pot below.' },
-  { id: 'dissolve', name: 'Dissolve', type: 'standard', default: 0.5, group: 'Fader', display: pct,
-    hint: 'The dissolve pot. Only does anything with the Fader on Dissolve.' },
 
   { id: 'fringe', name: 'Fringe', type: 'standard', default: 0.35, group: 'Look', display: pct,
     hint: 'Chroma crosstalk where the key and the fill disagree. The fringe is visible without it — the disagreement IS the artefact — and this tints it.' },
@@ -576,7 +625,7 @@ const mounted = mountDemo({
   differences: [
     'A mixer needs two inputs and this page makes both. The layer below (Dest, the video) is the kit’s generated clip, or your own file. This layer (Src, the computer’s picture) is one of the three test cards the plugin’s own harness, gltest, measures it on — ported from tools/gltest/main.cpp pixel for pixel and drawn on Workbench blue so the default key finds it. In Resolume both would be whatever is on the two layers.',
     'Both inputs arrive unpadded, so both MaxUVs are exactly 1 and the per-input MaxUV handling is not exercised. In Arena 7.27.1 both arrived as 1280×720 of 1280×768. The half-texel insets are each input’s own, as in the plugin.',
-    'Key Source is on this panel, and it is not in Resolume’s. Arena exposes 25 of the plugin’s 26 parameters and the hidden one is Key Source, the first — so in Resolume the key is always Colour 0 and Luma and Alpha cannot be reached. Why Arena hides a mixer’s first parameter is not known.',
+    'Dissolve is on this panel, and it is not in Resolume’s. Arena hides a mixer’s first parameter, and the plugin puts the dissolve pot there, so in Resolume the Fader’s Dissolve position mixes at a half; the layer’s opacity fader, with the Fader on Overlay, makes every other mix and renders the same picture. Why Arena hides a mixer’s first parameter is not known.',
     'Opacity is a slider here. In Resolume it is the layer’s opacity fader: Arena binds a mixer parameter named Opacity to it, and writes to the mixer’s own Opacity never reach the plugin.',
     'The CPU half is a port to JavaScript that nothing checks but a reader: the control conversions from Controls.cpp, the crawl and roll phases from Timing.cpp, and the uniform arithmetic of ProcessOpenGL. The shader is the plugin’s, and demo/tools/check_shaders.py fails the repository’s verify script if a character of it drifts from source/Shaders.cpp.',
     'The clock is the page’s. The plugin works out whether its host speaks seconds or milliseconds by voting against a wall clock, then runs from its own epoch; the page’s clock is already seconds from zero, so neither is needed. Restart is a new epoch, as re-triggering the clip is in the plugin.',

@@ -17,8 +17,15 @@
 #                 Video position is actually worth, what Amiga Mode and
 #                 Crawl Wrap scale and what they do not (at 640x360 and
 #                 320x180, each with a negative control), that their
-#                 defaults ARE the old behaviour, and that a one-character
-#                 mutation of the shipped GLSL fails a check
+#                 defaults ARE the old behaviour, that a one-character
+#                 mutation of the shipped GLSL fails a check, that a
+#                 see-through layer keys its clear areas as video and an
+#                 opaque one renders the old bytes, that every GL binding
+#                 the plugin touches goes back as the host left it, and that
+#                 the clock's unit is worked out in a host without a jump
+#   repeat        Resolume draws each instant two or more times (output,
+#                 preview, thumbnails) with the same SetTime: thirty frames
+#                 drawn once and drawn three times must be the same bytes
 #   sweep         does every control change the picture
 #   registration  does the bundle contain a plugin at all -- a file-scope
 #                 CFFGLPluginInfo nothing names, which a linker may drop
@@ -202,9 +209,26 @@ fi
 GLTEST="$BUILD/gltest"
 
 step "suites"
-for t in names defaults mixer delay crawl roll fader modes mutation; do
+for t in names defaults mixer delay crawl roll fader modes mutation alpha state clock; do
 	if "$GLTEST" --$t >/dev/null 2>&1; then pass "gltest --$t"; else fail "gltest --$t"; fi
 done
+
+step "repeat"
+# A crawl, a roll and a tear running, over a see-through layer, so anything
+# that steps per draw instead of per elapsed time has something to move.
+rep_dir="$( mktemp -d )"
+rep_args=( --size 480x270 --frames 30 --input-b alpha --set "Clock Error=0.7" --set "Sync Quality=0.2" )
+if "$GLTEST" "${rep_args[@]}" --out "$rep_dir/once.png" >/dev/null 2>&1 \
+   && "$GLTEST" "${rep_args[@]}" --repeat 3 --out "$rep_dir/thrice.png" >/dev/null 2>&1; then
+	if cmp -s "$rep_dir/once.png" "$rep_dir/thrice.png"; then
+		pass "30 frames drawn once and drawn three times each are the same bytes"
+	else
+		fail "drawing each frame three times changes the picture -- something steps per draw, not per elapsed time"
+	fi
+else
+	fail "gltest --repeat did not render"
+fi
+rm -rf "$rep_dir"
 
 step "sweep"
 if python3 tools/sweep.py --binary "$GLTEST" --size 480x270 >/tmp/genlock-sweep.txt 2>&1; then
