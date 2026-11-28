@@ -4,13 +4,17 @@
 layer's colour 0 over the layer below the way an Amiga genlock did — badly, on
 purpose. C++17 + GLSL 4.10, CMake, universal macOS `.bundle` and a Windows
 `.dll`. MIT. Public at `github.com/stoatworks-labs/genlock`, released at
-v0.1.0 on 2026-09-23. Never loaded into Resolume on macOS; on Windows, Arena
-7.27.1 loads it as a layer blend mode, drives it every frame with both inputs,
-`SetTime` in milliseconds and `SetBeatInfo`, and binds its `Opacity` to the
-layer's opacity fader — measured 2026-09-23 from the plugin's own log, no pixels
-captured. **Arena does not expose Key Source, so in Resolume the key is always
-Colour 0.** See "What Resolume does with a mixer". User guide:
-`docs/USER-GUIDE.md`.
+v0.1.0 on 2026-09-23; the source is v0.1.1. On macOS, Arena 7.29 (Apple M4
+Max, a local build, read through its REST API, 2026-11-28) lists v0.1.1 as a
+blend mode with Fader, Key Source and the other 18 controls, Dissolve hidden,
+and Key Source takes Luma; no keyed composition has been looked at. On Windows,
+Arena 7.27.1 loads v0.1.0 as a layer blend mode, drives it every frame with
+both inputs, `SetTime` in milliseconds and `SetBeatInfo`, and binds its
+`Opacity` to the layer's opacity fader — measured 2026-09-23 from the plugin's
+own log, no pixels captured. v0.1.1 on Windows: WINDOWS_PENDING **Arena hides a
+mixer's first parameter, so id 0 is Dissolve, and in Resolume the layer's
+opacity fader does the pot's job.** See "What Resolume does with a mixer". User
+guide: `docs/USER-GUIDE.md`.
 
 `CLAUDE.md` is the command reference. This file is the *why*, and it carries two
 things worth more than the plugin: **how an FFGL mixer actually behaves**, which
@@ -170,6 +174,20 @@ activate(0), bind(0), which means declaring them interleaved:
 Both activations first would unbind unit 0 twice and leave unit 1 bound. `Add`
 gets this right without saying why.
 
+Interleaving gets the plugin's own bindings undone, but "undone" means 0, not
+whatever the host had. The shader binding, both activations, both texture
+bindings and the VAO inside `FFGLScreenQuad` all clear on exit, and
+`FFGLScreenQuad::Initialise` clears `GL_ARRAY_BUFFER` too. FFGL says a host hands
+over its context in a default state, so on a conforming host the two are the
+same; on one that is not, the host's program, active unit, both units' textures
+and its vertex array were left at 0. `HostBindings` (Genlock.cpp) reads all of
+them first and puts them back last: it is declared **before** the `Scoped*`
+objects in both `InitGL` and `ProcessOpenGL`, so it is destroyed after them.
+`gltest --state` binds a host program, vertex array and textures of its own,
+runs `InitGL` and six frames, and checks every one comes back. Nothing else in
+the plugin touches GL state: no blend, framebuffer, viewport, clear colour or
+pixel-store call.
+
 ### What Resolume passes with one input — not observed, still open
 
 The spec said to guard on `numInputTextures < 2` and on either pointer being
@@ -243,23 +261,49 @@ mount a clip effect or a source.
   Arena read it back as the layer's 0.42. So in Resolume the master blend is
   the **layer's opacity fader**, not a slider in the mixer's panel. Whether the
   layer's transition or autopilot also drives it was **not tested**.
-- **Parameters: 25 of 26 exposed, and the missing one is Key Source.** Arena's
-  mixer panel (REST `video.mixer`) shows 25 of the 26 declared parameters, and
-  every name, type and default matches the declaration — except that **Key
-  Source** (id 0, the first parameter) is **not exposed at all**: it is absent
-  from the layer's JSON. Why is not known; one guess is that Arena treats a
-  mixer's first parameter specially. The consequence: **in Resolume the key
-  source is stuck at its default, Colour 0**, and Luma and Alpha keying cannot
-  be reached. See the trap below. No code was changed for it.
+- **Parameters, v0.1.0: 25 of 26 exposed, and the missing one was Key
+  Source.** Arena's mixer panel (REST `video.mixer`) showed 25 of the 26
+  declared parameters, and every name, type and default matched the
+  declaration — except that **Key Source** (then id 0, the first parameter)
+  was **not exposed at all**: it was absent from the layer's JSON. Why is not
+  known. The consequence in v0.1.0: **in
+  Resolume the key source was stuck at its default, Colour 0**, and Luma and
+  Alpha keying could not be reached. v0.1.1 parks Dissolve at id 0 instead; see
+  below and the trap.
 - **No pixels were grabbed.** A mixer's output exists only in the composition,
   and Arena's REST thumbnails do not serve it. So "renders correctly in Arena"
   is **not** claimed. What is claimed is that it initialised and was called
   every frame with no error lines in the log.
 
-Still open after that session: whether a mixer is called with one input in any
-other patching sequence, whether the layer's transition or autopilot moves
-`Opacity`, why Key Source is hidden, and anything at all on macOS. See "Reading
-the log after an Arena run" for what each log line answers.
+**Arena hides a mixer's first parameter, and v0.1.1 parks Dissolve there.**
+It is the first parameter, not Key Source as such: the same was seen on the
+fleet's other mixers (wipe and penumbra), in Arena 7.27.1 on Windows and 7.29
+on the Mac (`Genlock.h`). So whatever sits at id 0 is stuck at its default in
+Resolume. Dissolve is the one control Resolume already hands the operator
+another way: Arena binds `Opacity` to the layer's opacity fader, and the Fader
+on Overlay with the layer at x renders the Fader on Dissolve with the pot at x,
+byte for byte (`gltest --fader`, below). Its group came to the front with it,
+because a host groups runs of same-group ids and a lone Dissolve at 0 would
+split Fader in two. The ids are now: 0 Dissolve, 1 Fader, 2 Key Source, 3–5 Key
+Colour, 6 Tolerance, 7 Softness, 8 Invert, 9 Amiga Mode, 10 Key Delay, 11 Clock
+Error, 12 Crawl Rate, 13 Crawl Wrap, 14 Sync Quality, 15 Roll Rate, 16 Fringe,
+17–19 Edge Tint, 20 Opacity, 21–25 About. Arena keys saved values by name, so a
+composition saved with v0.1.0 loads with the same look: Key Source was always
+Colour 0 there and that is still its default.
+
+**How Arena 7.29 on the Mac lists v0.1.1 — MEASURED 2026-11-28** on an Apple M4
+Max, a local build, through Arena's REST API: SW Genlock as a blend mode lists
+Fader, Key Source and the other 18 controls; **Dissolve is absent**, as
+predicted; and Key Source can be set to **Luma**. That is a listing and a
+parameter write, not a picture: no keyed composition was run and looked at.
+v0.1.1 on Windows: WINDOWS_PENDING
+
+Still open: whether a mixer is called with one input in any other patching
+sequence, whether the layer's transition or autopilot moves `Opacity`, whether
+Arena ever writes to the parameter it hides (the `Dissolve` log line answers
+it), why Arena hides a mixer's first parameter at all, and any picture from
+inside Resolume. See "Reading the log after an Arena run" for what each log
+line answers.
 
 ---
 
@@ -310,13 +354,24 @@ check in `--delay` and was caught only by the zero-delay anchor.
 | `--fader` bitwise | **zero bytes** | Stated with its conditions. The arithmetic is `mix(video, video, 1.0)` = `video*(1-1) + video*1`: (1-1) is exactly 0, x*0 is 0, x*1 is x, 0+x is x, and an FMA contraction computes the same because neither factor is rounded. The *fetch* is exact only because the output raster equals Dest's and MaxUV is exactly 1, so every sample is a texel centre. Change either and it becomes a resample — which the check then demonstrates at 400×240 into 640×360 and **does not assert**, because a tolerance wide enough to cover a resampled test card's edges would be wide enough to cover a broken fader. |
 | `--fader` at other Opacity | **1 code** | `video*(1-o) + video*o` re-rounds twice and is not an exact cancellation. One code is the readback's floor. Measured 0. |
 | `--fader` dissolve halfway | **1 code** | Also the readback's floor. It was 8 at first, which was fitted to this picture. Measured 127 and 128. |
+| `--fader` the layer's fader IS Dissolve | **zero bytes**, twice | What parking Dissolve at id 0 costs. At Dissolve x and Opacity 1 the output is `mix(video, mix(video, keyed, x), 1)`, and `mix(a, b, 1)` is b for the same reason Dissolve at 1 is Overlay, so it is `mix(video, keyed, x)`: Overlay at Opacity x, the same expression. And Overlay at Opacity 0 is the Video position. Measured with the key on, a four-pixel fringe and the crawl running, at x = 0.25, 0.5, 0.8 over ten frames, worst 0 over 30 pairs; with a check that the composite compared is at least 2 codes from Dest (62 measured), so it is not just the video. |
 | `--modes` crawl, arithmetic | **bitwise** | `rate / width` for 40 settings of Clock Error × Crawl Rate, each mode against lores. Exact because both the clock and the width are the lores value times the same power of two: scaling a double by 2 or 4 is exact, and IEEE division of the same real quotient rounds the same way. No GPU in it. |
 | `--modes` crawl, picture | **zero bytes** across modes, and **0.25 texels** against the physics | Hires and superhires frames are compared to lores byte for byte, frame for frame, over 24 frames of an 8 lores px/s crawl — the same uniform bits through the same program object, so GL's repeatability rule is all it rests on. And each mode's key edge is measured against the closed form **in lores pixels**, not against the other modes, which would pass a plugin wrong the same way in all three. Worst 0.0083 texels at 640×360, 0.0619 at 320×180. |
 | `--modes` Key Delay | **0.25 texels**, and **zero bytes** | −8 of the mode's pixels is −16, −8 and −4 texels at 640 wide and −8, −4, −2 at 320 — whole numbers, asserted. Measured −16.0024, −8.0024, −4.0024 and −8.0045, −4.0045, −2.0045 (a constant −0.002/−0.005 that is the card's own quantisation, identical in every mode). And hires at −8 is lores at −4 **byte for byte**, superhires at −8 is lores at −2: (−8)/640 and (−4)/320 are the same float, which is checked on the CPU first. |
 | `--modes` tear | **0.25 texels**, and **zero bytes** | The fill's edge (key off) in the two seam rows against the middle row, which leans not at all, at roll phase exactly 0. Predicted from the shader's own lean and the float throw: −28.1333 texels at 640, −13.7333 at 320; measured −28.1294 and −13.7294 in all three modes. The bound uses 85 codes of contrast, not 170, because the fill runs 170→255 in blue. The three torn frames are the same bytes. |
 | `--modes` wrap | **1e-9 px**, **0.25 texels**, a **wrap count**, and the **reach** | Crawl Wrap at 4 pixels of the mode, lores and hires, 60 frames: the reduced phase against `PositiveMod(rate·t, 4)`; the key edge against it in texels; 3 wraps (lores) and 6 (hires) predicted and counted with a half-period threshold in texels of THIS raster and mode; and the furthest the key walks before it snaps within one frame's travel of the wrap and never past it — 7.933 of 8.000 texels, 3.933 of 4.000, 3.974 of 4.000, 1.974 of 2.000. The rate (14 lores px/s) puts no wrap on a frame boundary, so no count depends on which way a rounding falls. |
 | `--defaults` | **bitwise** | The plugin's reduced crawl and delay over 60 frames against the pre-feature formula restated with its literals (7093790 Hz, a wrap of 1.0), at Clock Error 0.6 so the one-pixel wrap is crossed eleven times. The same double arithmetic in the same order, so equal is the only honest claim. Plus every control's name, place and default, 26 parameters (21 controls and the 5-entry About block), About last. |
+| `--defaults` order | **exact**, by literal id | The name table above looks each control up by its enum, and the enum moves with the code, so it cannot see the order; a second table lists the 21 names by literal id, Dissolve at 0 and Opacity at 20. Plus: id 0 is the Dissolve pot at its default 0.5; Key Source is declared and not at 0 (it is at 2); every group is one unbroken run of ids; and id 0 shares its group with id 1, so the hidden parameter is not a group of its own. |
 | `--mutation` | **fails** | The shipped fragment shader with `uv - vec2( KeyDelay` changed to `uv + vec2( KeyDelay` — one character, asserted — fails the Key Delay claims; the unmutated text through the same test hook passes them and renders the default path's bytes. |
+| `--alpha` clear is video | **zero bytes** | Over 30 frames at 640×360 and 320×180, on a premultiplied card with a transparent background, measured at least 6 (4) texels from anything drawn. A transparent pixel gives `onKey = 0`, so the output is `videoPix * 1`, exact. Paired with "over an opaque layer below the output is opaque" (0 pixels under 255). |
+| `--alpha` half-transparent | **1 code** | A 50% grey block composites by its alpha. The readback's floor; measured 0.5. |
+| `--alpha` clear keys as Key Colour | **1 code** | The same picture on a clear background and on an opaque Key Colour one, at Key Delay −1, −8 and +3, compared over the graphic and its fringe: measured 0. And the fringe over the clear background is Key Colour (#0055AA, 0 pixels off) on one edge and the video cutting in (0 bytes off) on the other. |
+| `--alpha` colour within alpha | **zero codes** of excess | No output channel exceeds its alpha over a clear layer below. |
+| `--alpha` negative control | **fails** | The shipped shader with the branch into `keyedWithAlpha` made always-opaque — the site asserted to occur exactly once — fails the first claim (15,877,860 bytes off at 640×360). |
+| `--alpha` opaque is old | **zero bytes** | An opaque layer takes the `keyPix.a >= 1.0 && fillPix.a >= 1.0` branch, which is the pre-0.1.1 arithmetic verbatim, so it renders the cut-out shader's bytes over 90 frames of three scenes. |
+| `--state` | **exact** | Every binding `HostBindings` restores, after `InitGL` and after each of six frames of `ProcessOpenGL`, against values the harness set itself. No pixels. |
+| `--clock` | **0.25 s** a step, and **1e-9 s** once settled | An undeclared clock, at Resolume's millisecond offset (88,113.55 s; Mac Arena 7.29 a minute after launch, 2026-11-28) and again in seconds, paced at 60 fps in **real time** for 24 frames, because the unit vote compares the host's step with a real clock. Every step is non-negative and under a quarter of a second (a scheduler's worst; measured 0.016 to 0.021); `elapsed` after 24 frames is the instance's own time (0.387 s), not the host's; and the last five steps are exactly 1/60 (1.1e-11 off), so it cannot pass by ignoring `SetTime`. v0.1.0's code jumped 88,113 s. |
+| verify.sh `repeat` | **zero bytes** | 30 frames at 480×270 over the `alpha` card with Clock Error 0.7 and Sync Quality 0.2, so a crawl, a roll and a tear are running, rendered with `--repeat 1` and `--repeat 3` and compared with `cmp`. Anything stepped per draw rather than per elapsed time differs. |
 | `--bench` | not asserted | There is no threshold worth asserting on somebody else's GPU. |
 
 **Negative controls actually run**, because a check that cannot fail is not a
@@ -373,6 +428,18 @@ it is computed from the raster rather than typed.
   compiles of the same text in one context. A compiler that compiled the same
   source differently twice would fail it; none is known to.
 
+And for the checks added in v0.1.1:
+
+- **Layer's fader IS Dissolve** — yes: the same uniform arithmetic reached by two
+  routes, and GL's repeatability rule, as for the mode identities.
+- **Alpha, clear is video** — yes: `videoPix * 1 + 0` is exact on any conforming
+  rasteriser, and the measured area is held several texels clear of every edge.
+- **Alpha, opaque is old** — two compiles of near-identical text in one context,
+  like the mutation test.
+- **State, clock** — no rasteriser in either. `--clock` does depend on the
+  scheduler: it sleeps to a 60 fps pace, and the quarter-second bound is there
+  for a loaded machine.
+
 **What this pass does not prove** is unchanged from above: derived is not proven
 for every rasteriser.
 
@@ -381,8 +448,10 @@ own guarantees rather than from a measurement — but *derived* is not *proven*.
 One second rasteriser has now run it: on 2026-09-23 `ci.yml` ran on GitHub's
 macOS runner, which has no GPU, so the harness fell back to Apple's software
 renderer, and all 9 ctest suites (names, mixer, delay, crawl, roll, fader,
-modes, defaults, mutation) and the sweep at 320×180 passed. That is two
-rasterisers, not all of them; llvmpipe has not run the checks.
+modes, defaults, mutation) and the sweep at 320×180 passed. v0.1.1 adds three
+(alpha, state, clock), making 12, and those have not run on CI yet: `ci.yml`
+runs on pushes to main and on pull requests. That is two rasterisers, not all of
+them; llvmpipe has not run the checks.
 
 ---
 
@@ -437,16 +506,21 @@ no host can instantiate the plugin at all: `instantiateGL` pushes every declared
 default back through the setters and deletes the instance if one fails, and the
 base class's `SetTextParameter` is a stub that returns exactly that failure.
 
-**Arena hides a mixer's first parameter — so Key Source cannot be reached in
-Resolume.** Measured 2026-09-23 on Arena 7.27.1 (Windows): the mixer panel
-(REST `video.mixer`) exposes 25 of the 26 declared parameters, every one
-matching, but Key Source — id 0 — is absent from the layer's JSON. The key is
-stuck at the default, Colour 0; Luma and Alpha are unreachable there. Nothing in
+**Arena hides a mixer's first parameter, whatever it is.** Measured 2026-09-23
+on Arena 7.27.1 (Windows): the mixer panel (REST `video.mixer`) exposed 25 of
+the 26 declared parameters, every one matching, but Key Source — then id 0 —
+was absent from the layer's JSON, so the key was stuck at Colour 0. Nothing in
 the harness or `oxbow probe` can see this, because both read the declaration,
-and the declaration is right. Why Arena drops it is not known (one guess: it
-treats a mixer's first parameter specially). Not fixed in v0.1.0; if it is
-fixed, it is by what is declared at index 0, and it has to be re-checked in
-Arena, not in the harness.
+and the declaration is right. **Fixed in v0.1.1** by what is declared at index
+0: Dissolve, whose job the layer's opacity fader does (`--fader`), and checked
+in Arena 7.29 on the Mac, 2026-11-28 — Key Source listed and settable to Luma,
+Dissolve absent. Three rules came with it. Whatever moves to 0 has to be
+something Resolume can do without. Id 0 must share its group with id 1: a host
+groups runs of same-group ids, so a lone Dissolve at 0 would have split Fader
+in two. And the order must be pinned by **literal id**: `--defaults`' name
+table looks each control up by its enum, which moves with the code, so it
+would pass any reorder; the second table, of names by number, is what pins
+it. Why Arena does it is still not known.
 
 **Arena's REST `Opacity` on a mixer is the layer's.** Resolume binds a mixer
 parameter named `Opacity` to the layer's Opacity, so writing the mixer's own
@@ -466,7 +540,33 @@ never says whether `SetTime` is seconds or milliseconds and hosts disagree;
 Resolume sends milliseconds (to a mixer too: measured 2026-09-23 on Arena
 7.27.1, about 4.1e6 ms, the detector voting ms 4–0). `timing::Clock` votes on the ratio against a real
 clock for four frames, exactly as tinsel does. The harness declares its unit
-instead of letting the calibration infer one.
+instead of letting the calibration infer one, everywhere but `--clock`.
+
+**The clock's epoch must not be taken before the unit vote settles, or must be
+moved when it does.** Until the unit is known, `Clock::Tick` runs on the wall
+clock from zero, and v0.1.0 took its epoch there, on the first frame. Four or
+five frames in, the vote settled and the time source switched to the host's
+milliseconds, so `elapsed` jumped from a few tens of milliseconds to the
+host's absolute time — 88,113 s on a Mac Arena 7.29 a minute after launch,
+2026-11-28 — and the crawl and roll jumped once with it. Every other check
+declares the unit, so none of them saw those frames. The epoch now moves on
+the frame the source changes, so `elapsed` carries on by that frame's own step.
+`--clock` drives an undeclared clock in real time to hold it, which is why it
+takes a while: 24 frames paced at 60 fps, twice.
+
+**`ffglex::Scoped*` resets bindings to 0; it does not restore them.** So the
+interleaving above undoes the plugin's own bindings and leaves the host's
+program, active unit, textures and VAO at 0 — harmless on a host that really
+hands over a default context, wrong on one that does not. That is why
+`HostBindings` exists, and why it is declared before the `Scoped*` objects:
+destruction runs in reverse, so it has the last word. Anything new that binds
+must come after it, or it will not be undone.
+
+**Resolume draws each instant two or more times** — the output, the preview and
+the thumbnails, with the same `SetTime`. Genlock steps nothing per draw, so the
+same instant draws the same picture; verify.sh's `repeat` step compares 30
+frames drawn once against 30 drawn three times each, with a crawl, a roll and a
+tear running, and fails on a single byte.
 
 **A key delayed to the RIGHT cannot be read with a flat-fill inversion.**
 `keyAcrossRow` recovers the key as `(out - fill) / (video - fill)` with the fill
@@ -558,10 +658,15 @@ fleet's first demo of a **mixer**, so several of its decisions are new.
 - **Both inputs are the composition's size and unpadded**, so both MaxUVs are
   exactly 1 — the padding Arena really sends (1280x720 of 1280x768) is not
   reproduced. The half-texel insets are each input's own. Disclosed.
-- **Key Source is on the panel** although Arena hides it: the plugin declares
-  it. Its hint and the disclosure say that in Resolume the key is always
-  Colour 0. **Opacity is a slider**, and the hint says in Resolume it is the
-  layer's opacity fader.
+- **Dissolve is on the panel** although Arena hides it: the plugin declares it,
+  at id 0, and the panel follows the plugin's order, so the Fader group comes
+  first. Its hint and the disclosure say that in Resolume the Dissolve position
+  mixes at a half and the layer's opacity fader, with the Fader on Overlay,
+  makes every other mix. (Until v0.1.1 this was Key Source, with a hint saying
+  the key was always Colour 0 in Resolume.) **Opacity is a slider**, and the
+  hint says in Resolume it is the layer's opacity fader.
+- **The shader's alpha path is in it**, as in the plugin, but every Src card
+  on the page is opaque, so the page never takes it.
 - **The clock is the page's**: already seconds from zero, so `Clock`'s unit
   vote and epoch are skipped. Restart is a new epoch.
 - **Presets are the page's**, labelled as such; the plugin ships none. A
@@ -626,8 +731,9 @@ the picture, the tear's throw). `Controls.h` says which is which beside each
 constant, and `--modes` holds the plugin to it. Superhires is included because
 it completes the set and its clock is exactly 4× lores; most real genlocks
 could not resolve a 28 MHz pixel, and that is said in the header rather than
-used as a reason to leave the arithmetic out. It is parameter 7, Crawl Wrap is 11, and
-the defaults reproduce the pre-feature render byte for byte (below).
+used as a reason to leave the arithmetic out. It is parameter 9, Crawl Wrap is 13
+(7 and 11 until v0.1.1 put the Fader group first), and the defaults reproduce
+the pre-feature render byte for byte (below).
 
 **The tear's throw stays in lores pixels in every mode.** A tear is the incoming
 sync collapsing, a time error; scaling it with the overlay's resolution would
@@ -662,7 +768,16 @@ rate that varied with the quality would have no closed form to check against.
 the machinery that keeps a host from un-setting it. Twenty-one controls in four
 groups did not seem to need one, and the preset machinery is the single largest
 source of host-behaviour assumptions in the fleet. It can be added later without
-moving anything.
+moving anything. Since then the fleet's other plugins have gained presets in
+Resolume's own preset menu, but the kit that writes them does not do blend
+modes yet, so Genlock still has none.
+
+**Dissolve, not some other control, at index 0.** Arena hides a mixer's first
+parameter (see "What Resolume does with a mixer"), so the slot needs a control
+an operator can do without in Resolume. Dissolve is the only one Resolume
+already gives back, through the layer's opacity fader, bitwise (`--fader`). Its
+group came to the front with it, so Fader is the first group on every host's
+panel, not only Resolume's.
 
 ---
 
@@ -738,10 +853,33 @@ moving anything.
 - **A host sees `SW Genlock` / `GL01` / mixer / inputs 2..2 / 26 params** (25 until the
   About block gained its User guide button at registration)
   through `oxbow probe`, with Amiga Mode at index 7 and Crawl Wrap at 11 in the
-  Timing group.
+  Timing group (2026-09-23; 9 and 13 since v0.1.1, pinned by `--defaults`).
+- **v0.1.1's checks, on the same Mac, 2026-11-28** (all in `tools/verify.sh`,
+  which passes; each new check fails against v0.1.0's code):
+  - **The order is pinned by literal id** — Dissolve at 0, the Fader group
+    first, every group one run, id 0 in id 1's group, Key Source at 2
+    (`--defaults`).
+  - **The layer's fader IS Dissolve** — Overlay at layer Opacity x against
+    Dissolve at x, worst 0 bytes over 30 pairs with the key on and crawling,
+    and Overlay at 0 is the Video position (`--fader`).
+  - **A see-through layer keys its clear areas as video** — 0 bytes off over
+    30 frames at both rasters; a clear background keys exactly as a Key Colour
+    one (worst 0 codes at three delays); half-transparent composites to 0.5
+    codes; no colour above its alpha; an opaque layer renders the old bytes
+    over 90 frames; and the cut-out shader fails the first claim (`--alpha`).
+  - **The host's GL bindings come back** after `InitGL` and six frames
+    (`--state`).
+  - **The clock's unit settles without a jump** at Resolume's millisecond
+    offset, steps 0.016 to 0.021 s, against an 88,113 s jump before (`--clock`).
+  - **Drawn once and drawn three times are the same bytes** (verify.sh `repeat`).
+- **Arena 7.29 on the Mac lists v0.1.1** (2026-11-28, Apple M4 Max, a local
+  build, through the REST API): Fader, Key Source and the other 18 controls,
+  Dissolve absent, Key Source settable to Luma. A listing, not a picture.
+  v0.1.1 on Windows: WINDOWS_PENDING
 - **The checks pass on a second rasteriser** (2026-09-23): `ci.yml` on
   GitHub's GPU-less macOS runner, Apple's software renderer — all 9 ctest suites
-  and the sweep at 320×180. See "Every number in the harness".
+  and the sweep at 320×180. See "Every number in the harness". The three suites
+  added in v0.1.1 have not run there yet.
 - **The Windows DLL compiles**: MSVC on GitHub's Windows runner, 2026-09-23.
 - **Arena on Windows loads it and lists it as a blend mode** (Resolume Arena
   7.27.1, Windows x64, Mesa llvmpipe, 2026-09-23): loaded from Extra Effects,
@@ -755,9 +893,9 @@ moving anything.
   frame; no one-input call when the layer below was cleared and refilled;
   `Opacity` followed the **layer's** opacity 1 → 0.42 → 1 and the mixer's own
   slider was overridden; 25 of 26 parameters exposed, matching the declaration,
-  with **Key Source missing**. No error lines. No pixels were captured, so a
-  correct render in Arena is not claimed. See "What Resolume does with a
-  mixer".
+  with **Key Source missing** (fixed in v0.1.1). No error lines. No pixels
+  were captured, so a correct render in Arena is not claimed. See "What
+  Resolume does with a mixer".
 - **The render cost**, by `gltest --bench` (120 frames each, after a 20-frame
   warm-up, `glFinish` on both sides):
 
@@ -778,16 +916,18 @@ moving anything.
 
 **Assumed, or not yet done:**
 
-- **Never loaded into Resolume on macOS.** Everything above except the Windows
-  host lines was compiled, rendered and measured offline against the real
-  plugin class in a headless GL context. On Windows, Arena drives it (above);
-  still unverified about the *host* are a one-input call in any patching
-  sequence but the one tried, and whether the layer's transition or autopilot
-  moves `Opacity`.
-- **KNOWN LIMITATION: Key Source cannot be reached in Resolume.** Arena 7.27.1
-  does not expose it (2026-09-23, Windows), so the key there is always Colour 0;
-  Luma and Alpha work in the harness and nowhere an operator can reach. Why is
-  not known, and nothing was changed for it. See "The traps".
+- **On macOS, Resolume has only listed it.** Everything above except the Arena
+  lines was compiled, rendered and measured offline against the real plugin
+  class in a headless GL context. Arena 7.29 on the Mac lists v0.1.1's controls
+  and takes a Key Source write; nobody has run a keyed composition in it. On
+  Windows, Arena drives v0.1.0 (above); still unverified about the *host* are a
+  one-input call in any patching sequence but the one tried, and whether the
+  layer's transition or autopilot moves `Opacity`.
+- **The Dissolve pot cannot be reached in Resolume**, by design since v0.1.1:
+  Arena hides id 0, and the layer's opacity fader does the same job. Whether
+  Arena ever writes to the hidden slot is not known; the `Dissolve` log line
+  would show it. Key Source, hidden in v0.1.0, is listed and settable in Arena
+  7.29 on the Mac. See "The traps".
 - **No frame of its output in Resolume has been looked at.** Arena's REST
   thumbnails do not serve a mixer's output, so the Arena run shows it was
   driven, not that it drew the right picture.
@@ -807,8 +947,15 @@ moving anything.
   the checks.
 - **Premultiplied alpha is assumed.** The key un-premultiplies before measuring
   a colour and the composite blends premultiplied, following
-  `resolume-luma-keyer`. Whether Resolume hands a mixer premultiplied textures
-  is inherited belief, not measurement.
+  `resolume-luma-keyer`. Since v0.1.1 a transparent pixel on this layer keys as
+  video under every Key Source, the same as colour 0 or the Key Colour: an
+  Amiga picture has no alpha, so whatever the computer did not draw is colour
+  0, and every verdict of the key is scaled by how much of the pixel is there
+  (`keyedWithAlpha` in `Shaders.cpp`). Before that a transparent pixel keyed as
+  black, the un-premultiply's guess, so the fill won and the layer below
+  vanished wherever this one was clear. `--alpha` measures it on premultiplied
+  cards; whether Resolume hands a mixer premultiplied textures is still
+  inherited belief, not measurement.
 - **The tear is a look, not a model.** Rows within 6% of the roll seam are
   thrown sideways by up to 24 Amiga pixels, scaled by how far the sync has
   fallen. Nothing measures it and no real hardware was consulted for the shape.
@@ -850,6 +997,7 @@ mixer's own slider (see below).
 | `first frame: Dest WxH of HWxHH, Src …` | What sizes and paddings a mixer's two inputs really arrive at — the case the two MaxUVs exist for. | `Dest 1280x720 of 1280x768, Src 1280x720 of 1280x768`: both padded. |
 | `first SetBeatInfo bpm … bar phase …`, and `… SetBeatInfo calls` at DeInitGL | Whether a mixer gets the transport. | Yes, every frame, 128 bpm. |
 | `Opacity <v> at frame <n>` (the first 16 changes) | **Whether Resolume binds a parameter named `Opacity` to the transition.** If these lines appear while the layer's crossfader or autopilot moves and nobody touched the slider, it binds. If they appear only when the slider is dragged, it does not. | **Bound to the layer's Opacity**: `1 at frame 1`, `0.42 at frame 78`, `1 at frame 204` as the layer's opacity was set; the mixer's own slider (0.61, 0.13) never reached the plugin. Transition/autopilot not tested. |
+| `Dissolve <v> at frame <n>` (the first 16 changes; the 16th ends `(the last Dissolve line)`) | **Whether Arena ever writes the parameter it hides.** Dissolve is parked at id 0 on the evidence that Arena leaves id 0 alone. The first line, at frame 1, is the starting value (0.5 unless a saved composition says otherwise). Any line after frame 1 that nobody caused means Arena does write to the slot it hides, and Dissolve at 0 has to be rethought. | Not in that session: added in v0.1.1. |
 | `DeInitGL after N frames, …` | The instance's life, and the clock's final state. | Not reported from this session. |
 
 Where a line's answer changes a claim in this file, change the claim, date it,
@@ -881,11 +1029,13 @@ and say it came from the log.
 6. **NTSC.** Still PAL throughout. An NTSC Amiga's lores clock is 7.15909 MHz
    and its burst is nine cycles, so both the crawl rate and the Crawl Wrap
    ceiling would move. A second dropdown, not attempted.
-7. **Why does Arena hide Key Source?** Measured 2026-09-23 (Arena 7.27.1,
-   Windows): the mixer panel exposes 25 of 26 parameters and leaves out Key
-   Source, id 0, so in Resolume the key is always Colour 0. Not known why; one
-   guess is that Arena treats a mixer's first parameter specially, which moving
-   another parameter to index 0 would test. Not attempted in v0.1.0.
+7. ~~Why does Arena hide Key Source?~~ **Worked round in v0.1.1.** It is not
+   Key Source but the first parameter: Arena hides a mixer's id 0 (measured on
+   this plugin and on wipe and penumbra, Arena 7.27.1 on Windows and 7.29 on the
+   Mac). v0.1.1 moved Dissolve to id 0, and on 2026-11-28 Arena 7.29 on the Mac
+   listed Key Source, let it be set to Luma, and left Dissolve out. Why Arena
+   hides it is still not known, and whether it ever writes to it is what the
+   `Dissolve` log line is for.
 8. **Does Resolume ever call a mixer with one input?** Not in the one sequence
    tried (clear and refill the layer below, 2026-09-23). An empty bottom layer
    from the start, and other patching orders, are untried.

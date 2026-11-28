@@ -140,7 +140,7 @@ public:
 	/// control Resolume already hands the operator another way: Arena binds
 	/// Opacity to the LAYER's opacity fader, and the Fader on Overlay with the
 	/// layer at x renders the Fader on Dissolve with the pot at x, byte for
-	/// byte (`gltest --defaults` holds it). Its group comes to the front with
+	/// byte (`gltest --fader` holds it). Its group comes to the front with
 	/// it, because a host groups RUNS of same-group ids and a lone Dissolve at
 	/// 0 would split Fader in two. Arena keys saved values by name, so no
 	/// saved composition notices the move. Arena, not the harness, has to

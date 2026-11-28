@@ -2,11 +2,14 @@
 
 An Amiga genlock as an FFGL **mixer** for Resolume Arena/Avenue. C++/GLSL, CMake
 MODULE → universal `.bundle` (macOS) + Windows `.dll`. MIT. Public at
-github.com/stoatworks-labs/genlock, released at v0.1.0 on 2026-09-23. Never
-loaded into Resolume on macOS; on Windows Arena 7.27.1 loads it as a layer
-**Blend Mode** and drives it every frame (measured 2026-09-23, see AGENTS.md).
-**Known limitation: Arena does not expose Key Source, so in Resolume the key is
-always Colour 0.**
+github.com/stoatworks-labs/genlock, released at v0.1.0 on 2026-09-23; the
+source is v0.1.1. On macOS, Arena 7.29 (Apple M4 Max, a local build, read
+through its REST API, 2026-11-28) lists v0.1.1 as a blend mode with Fader, Key
+Source and the other 18 controls, Dissolve hidden, and Key Source takes Luma. On
+Windows Arena 7.27.1 loads v0.1.0 as a layer **Blend Mode** and drives it every
+frame (measured 2026-09-23, see AGENTS.md). v0.1.1 on Windows: WINDOWS_PENDING
+**Arena hides a mixer's first parameter, so id 0 is Dissolve:** in Resolume,
+dissolve with the Fader on Overlay and the layer's opacity fader.
 
 Read `AGENTS.md` before changing `ProcessOpenGL`, the timing, or any tolerance
 in the harness. It carries the fleet's only account of how an FFGL mixer
@@ -22,8 +25,10 @@ behaves, and the reasoning behind every number `gltest` asserts.
 - Render a frame offline: `./build/gltest --out /tmp/f.png --size 1920x1080`
 - Choose the two inputs: `--input-a video --input-b amiga`
   (a is **Dest**, the layer below; b is **Src**, this layer. Also `quads-a`,
-  `quads-b`, `edge`, `bar`, `colour0`, `flat`.)
+  `quads-b`, `edge`, `bar`, `colour0`, `flat`, and `alpha`, a see-through
+  layer.)
 - Set anything by name: `--set "Key Delay=0.3" --set "Sync Quality=0.2"`
+- Draw every frame N times at the same host time, as Resolume does: `--repeat N`
 - List parameters: `./build/gltest --list`
 
 ## Verify
@@ -33,12 +38,21 @@ behaves, and the reasoning behind every number `gltest` asserts.
 - The key lags the fill by exactly the stated delay: `./build/gltest --delay`
 - The delay walks at the rate the clock error predicts: `./build/gltest --crawl`
 - The overlay rolls and wraps, at two rasters: `./build/gltest --roll`
-- At Video the output IS Dest: `./build/gltest --fader`
+- At Video the output IS Dest, and Overlay under the layer's fader IS Dissolve,
+  bitwise: `./build/gltest --fader`
 - What Amiga Mode and Crawl Wrap scale and what they do not, at 640x360 and
   320x180, each with a negative control that must fail: `./build/gltest --modes`
-- The new controls' defaults ARE the old behaviour, plus names, order and the
-  parameter count: `./build/gltest --defaults`
+- The new controls' defaults ARE the old behaviour, plus names, defaults, the
+  parameter count, and the order by literal id (Dissolve at 0, the Fader group
+  first, every group one run, id 0 in id 1's group): `./build/gltest --defaults`
 - One character of the shipped GLSL, changed, fails a check: `./build/gltest --mutation`
+- A see-through layer: clear is video, the fringe over it is colour 0, and an
+  opaque layer renders the old bytes: `./build/gltest --alpha`
+- Every GL binding the plugin touches goes back as the host left it: `./build/gltest --state`
+- An undeclared millisecond clock at Arena's offset settles its unit without a
+  jump: `./build/gltest --clock` (paces 24 frames in real time, twice)
+- Drawn once and drawn three times are the same bytes: verify.sh's `repeat`
+  step, `--repeat 3` against `--repeat 1`
 - ms/frame, 720p through 4K: `./build/gltest --bench`
 - No dead controls: `python3 tools/sweep.py` (`--size WxH`, `--jobs N`)
 
@@ -59,10 +73,21 @@ behaves, and the reasoning behind every number `gltest` asserts.
   input's texture space is the wrong size in the other's.
 - **The `ffglex::Scoped*` bindings must be declared interleaved** — activate(0),
   bind(0), activate(1), bind(1) — because each clears to 0 on exit rather than
-  restoring.
+  restoring. That 0 is not the host's own binding either, so `HostBindings`
+  (Genlock.cpp) is declared before them, in `InitGL` and `ProcessOpenGL`, and
+  puts back the host's program, active unit, both units' textures, VAO and
+  array buffer after they unwind. `--state` holds it.
 - **The shader never sees a clock.** Phases are reduced on the CPU, in double,
   from a frame-relative time: Resolume counts milliseconds and a float stops
   resolving consecutive ones at about 4.99e8.
+- **The clock's epoch is taken before the unit vote settles**, on the wall
+  clock, so `Clock::Tick` moves it on the frame the host's clock takes over.
+  Without that, `elapsed` jumped to the host's absolute time (88,113 s on a Mac
+  Arena 7.29 a minute after launch) four or five frames in. `--clock` holds it.
+- **A see-through pixel keys as video** under every Key Source, as colour 0
+  does: `keyedWithAlpha` in `Shaders.cpp`, reached only when the key's or the
+  fill's sample has alpha below 1, so an opaque layer renders the old bytes.
+  `--alpha` holds both.
 - **One Amiga pixel is 1/320, 1/640 or 1/1280 of the picture width** at every
   raster, by `Amiga Mode`. What is a count of pixel clocks (Key Delay, Crawl
   Wrap) scales with the mode; what is a time error (the crawl's speed across
@@ -83,10 +108,16 @@ behaves, and the reasoning behind every number `gltest` asserts.
 - The master blend is called **`Opacity`**, not `Mix`, and Resolume binds it to
   the **layer's** Opacity fader (measured on Arena 7.27.1, 2026-09-23): the
   mixer panel's own slider is overridden. See AGENTS.md.
-- **Arena does not expose Key Source** (id 0, the first parameter): 25 of 26
-  parameters appear in its mixer panel, and the key is stuck at Colour 0 in
-  Resolume. Why is not known. The harness and `oxbow probe` cannot see this —
-  only Arena can. No code changed for it.
+- **Arena hides a mixer's FIRST parameter** (id 0). In v0.1.0 that was Key
+  Source, so the key was stuck at Colour 0 in Resolume. Since v0.1.1 id 0 is
+  **Dissolve**, the one control Resolume gives back another way: the Fader on
+  Overlay with the layer's opacity fader at x renders the Fader on Dissolve with
+  the pot at x, byte for byte (`--fader`). The Fader group moved to the front
+  with it, because a host groups runs of same-group ids, so id 0 must share its
+  group with id 1. The harness and `oxbow probe` cannot see what Arena hides,
+  only Arena can; `--defaults` pins the order by literal id, because its
+  name table looks controls up by enum and moves with the code. Put nothing
+  else at 0.
 - FFGL id is `GL01`. Display name `SW Genlock`. Arena registers it as
   category 2, beside its own blend modes and transitions: an operator picks it
   as a layer's **Blend Mode**.
@@ -95,19 +126,21 @@ behaves, and the reasoning behind every number `gltest` asserts.
   guide is `docs/USER-GUIDE.md` (the only copy anyone edits).
 
 ## Not done yet
-- Never loaded into Resolume on macOS. On Windows (Arena 7.27.1 build 15990,
+- On macOS, Arena 7.29 has only listed it (above): no keyed composition has
+  been run and looked at. On Windows (Arena 7.27.1 build 15990,
   win-lab, Mesa llvmpipe, 2026-09-23, from the plugin's log) it is instantiated
   as a blend mode at the composition size, gets both inputs padded
   (`1280x720 of 1280x768`), gets `SetTime` every frame in milliseconds and
   `SetBeatInfo` every frame, and takes `Opacity` from the layer's opacity fader.
   No one-input call was seen when the layer below was cleared and refilled;
   whether the transition/autopilot moves `Opacity` is untested; no pixels were
-  captured, so a correct render in Arena is not claimed. Key Source is not
-  exposed there (above). The fleet's Arena gate cannot gate a mixer — that run
-  was a manual probe. The universal build has never run on an Intel
+  captured, so a correct render in Arena is not claimed. Key Source was not
+  exposed there in v0.1.0 (above). The fleet's Arena gate cannot gate a mixer —
+  that run was a manual probe. The universal build has never run on an Intel
   Mac. (CI ran the checks on the macOS runner's software renderer and passed;
-  MSVC compiled the Windows DLL.)
-- No presets and no OpenFX port.
+  MSVC compiled the Windows DLL. The `alpha`, `state` and `clock` suites added
+  in v0.1.1 have not run on CI yet.)
+- No presets: the fleet's preset kit does not do blend modes yet. No OpenFX port.
 - `demo/` is the browser demo at genlock-demo.stoatworks-labs.com: the plugin's
   two shaders, unedited, over a JS port of `Controls.cpp`, `Timing.cpp` and
   `ProcessOpenGL`'s uniforms. Dest is the kit's clip; Src is one of gltest's
@@ -126,8 +159,10 @@ Resolume).
     ~/Library/Logs/genlock/genlock.YYYY-MM-DD.log
 
 The first line is written at LOAD time and names the file the host loaded.
-Host callbacks, the input guards, the clock and Opacity changes are logged
-(on Windows: `%LOCALAPPDATA%\genlock\logs\`); the first Arena run read them
+Host callbacks, the input guards, the clock, and Opacity and Dissolve changes
+are logged (on Windows: `%LOCALAPPDATA%\genlock\logs\`). A `Dissolve` line
+after frame 1 that nobody caused means Arena writes to the slot it hides. The
+first Arena run read them
 on 2026-09-23 — AGENTS.md, "Reading the log after an Arena run", says what
 each line answers. `GENLOCK_LOG_DIR` moves the log; `verify.sh` sets it so the
 harness never writes into the one an Arena run is read from.

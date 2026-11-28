@@ -1,16 +1,18 @@
 # Genlock
 
 > **AI-assisted project.** This codebase was created with [Claude](https://claude.com/claude-code)
-> (Anthropic), directed and reviewed by a human author. It has **never been loaded into
-> Resolume on macOS**. On Windows, Arena 7.27.1 loads it as a layer blend mode, drives it every
-> frame with both inputs and its clock, and binds its Opacity to the layer's opacity fader.
-> That's measured from the plugin's own log, on software rendering, with no pixels captured.
-> **Arena doesn't show the Key Source control, so in Resolume the key is always Colour 0** (see
-> [Status](#status)). The timing model itself is measured by an offline harness that drives the
-> real plugin class in a headless GL context, with **two** input textures at two different
-> resolutions, checking each claim against an independent statement of the same arithmetic;
-> the results are in the tables under Status. It's the fleet's first FFGL *mixer*. Check it in
-> your own rig before you trust it in a show.
+> (Anthropic), directed and reviewed by a human author. On macOS, Arena 7.29 lists v0.1.1 as a
+> blend mode with every control but Dissolve, and Key Source can be set; nobody has looked at
+> its picture there yet. On Windows, Arena 7.27.1 loads v0.1.0 as a layer blend mode, drives it
+> every frame with both inputs and its clock, and binds its Opacity to the layer's opacity
+> fader. That's measured from the plugin's own log, on software rendering, with no pixels
+> captured. **Resolume hides a blend mode's first control, so the Dissolve pot isn't on its
+> panel: use the layer's opacity fader instead** (see [Status](#status)). The timing model
+> itself is measured by an offline harness that drives the real plugin class in a headless GL
+> context, with **two** input textures at two different resolutions, checking each claim
+> against an independent statement of the same arithmetic; the results are in the tables
+> under Status. It's the fleet's first FFGL *mixer*. Check it in your own rig before you trust
+> it in a show.
 
 An Amiga genlock, flaws and all, as an FFGL **mixer** for
 [Resolume](https://resolume.com) Arena and Avenue. It keys the computer's colour 0 over the
@@ -116,10 +118,15 @@ is Resolume's bundled demo media and the overlay is drawn by the render script.*
 
 ## The controls
 
+**Fader:** the three-position switch, and the Dissolve pot that only exists at
+the Dissolve position. Resolume hides a blend mode's first control, and the pot
+is it, so in Resolume leave the Fader on Overlay and use the layer's opacity
+fader, which gives exactly the same picture as the pot.
+
 **Key:** Key Source (Colour 0, Luma or Alpha), Key Colour as a swatch (the
-default is Workbench blue, `#0055AA`), Tolerance, Softness and Invert. Arena
-7.27.1 doesn't expose Key Source, so in Resolume the key is always Colour 0
-(see [Status](#status)).
+default is Workbench blue, `#0055AA`), Tolerance, Softness and Invert. Where
+this layer is see-through (text, a PNG with transparency, a clip smaller than
+the composition), the clear part keys as video, the same as colour 0.
 
 **Timing:** Amiga Mode (Lores, Hires or Superhires), Key Delay (−8 to +8
 Amiga pixels, signed; negative lays colour 0 over the video, positive cuts video
@@ -138,9 +145,6 @@ in superhires. The crawl's *speed* across the picture and the tear's throw are
 time errors in the incoming video, so they're the same in every mode. The defaults
 (lores, a one-pixel wrap) render exactly what the plugin rendered before
 either control existed.
-
-**Fader:** the three-position switch, and the Dissolve pot that only exists at
-the Dissolve position.
 
 **Look:** Fringe and Edge Tint, which colour the band where the key and the
 fill disagree (the disagreement is there without them; real hardware puts chroma
@@ -182,10 +186,14 @@ hardware padding, rendered to an output that's a third size again.
     ./build/gltest --delay                  the key's lag behind the fill
     ./build/gltest --crawl                  the delay walking, against the closed form
     ./build/gltest --roll                   the roll and its wrap, at two rasters
-    ./build/gltest --fader                  what "the output IS Dest" is worth
+    ./build/gltest --fader                  what "the output IS Dest" is worth; the layer's fader IS Dissolve
     ./build/gltest --modes                  what Amiga Mode and Crawl Wrap scale, at two rasters
-    ./build/gltest --defaults               the new controls' defaults ARE the old behaviour
+    ./build/gltest --defaults               the defaults ARE the old behaviour; the order, Dissolve at 0
     ./build/gltest --mutation               one character of the shipped GLSL fails a check
+    ./build/gltest --alpha                  a see-through layer: clear is video, the fringe is colour 0
+    ./build/gltest --state                  Resolume's GL bindings come back as it left them
+    ./build/gltest --clock                  the clock's unit is worked out without a jump
+    ./build/gltest --out F --repeat 3       every frame drawn three times, as Resolume does
     ./build/gltest --bench                  720p through 4K
     ./build/gltest --pipe --pipe-src F      two raw RGBA streams in, frames out (filming, not a check)
     python3 tools/sweep.py                  no control is silently dead
@@ -201,10 +209,12 @@ where it comes from.
 
 ## Status
 
-**Released at v0.1.0 on 2026-09-23, and still early days.** Verified by
-measurement on an Apple M4 Max, macOS 26.4.1, 2026-09-22; the Amiga Mode and
-Crawl Wrap rows, the CI rows and the Windows host row on 2026-09-23 (what Arena
-does with it once it's chosen is the table after this one):
+**Released at v0.1.0 on 2026-09-23, and still early days; this is v0.1.1.**
+Verified by measurement on an Apple M4 Max, macOS 26.4.1, 2026-09-22; the Amiga
+Mode and Crawl Wrap rows, the CI rows and the Windows host row on 2026-09-23;
+the parameter order, see-through, GL state, clock and repeat rows on the same
+Mac on 2026-11-28 (what Arena does with it once it's chosen is the table after
+this one):
 
 | Check | Result |
 | --- | --- |
@@ -217,6 +227,12 @@ does with it once it's chosen is the table after this one):
 | Roll | at **two rasters** — 640×360 (6 whole rows/frame, 23 of 23 exact rotations) and 480×270 (4.5 rows/frame, 11 exact and 12 fractional) — worst **0.0000 rows**, tolerance 0.05; byte-identical after one period |
 | Loss of lock | a branch, not a fade: locked, two frames a second apart are byte-identical |
 | Fader at Video | **bitwise** Dest, 0 bytes, at matched rasters — for a stated reason. At an unmatched raster it is a resample and no claim is made |
+| The layer's fader is the Dissolve pot | Overlay with the layer's Opacity at x is Dissolve at x **bitwise**, worst 0 over 30 pairs with the key on and the fringe crawling, and Overlay at 0 is the Video position, worst 0 |
+| Parameter order | by literal id: **Dissolve at 0**, the Fader group first, every group one unbroken run, id 0 in the same group as id 1, Key Source at 2 |
+| A see-through layer | where this layer is clear the layer below shows **exactly** (0 bytes off over 30 frames, at 640×360 and 320×180); a clear background keys exactly as a Key Colour one, worst **0 codes** at Key Delay −1, −8 and +3; a half-transparent pixel composites by its alpha to **0.5 codes**; no colour exceeds its alpha; and an opaque layer renders the old bytes, **0 bytes** over 90 frames. With the alpha path cut out, the first claim fails |
+| Resolume's GL state | `InitGL` and six frames of `ProcessOpenGL` hand back the host's program, vertex array, active unit and both units' textures as they found them |
+| The clock's unit | an undecided clock at Arena's millisecond offset (88,114 s) settles **without a jump**: every step 0.016 to 0.021 s over 24 real-time frames, against an 88,113-second jump on v0.1.0's code |
+| Repeat draws | 30 frames drawn once and drawn three times each at the same host time are the **same bytes**, over a see-through layer with the crawl and a tear running |
 | Amiga Mode: the crawl | its speed across the picture is **bit-identical** in lores, hires and superhires — in the arithmetic, in the plugin's own phase, and in the rendered frames byte for byte over 24 frames — and follows the lores physics to **0.0083 texels** at 640×360 and **0.0619** at 320×180 |
 | Amiga Mode: Key Delay | −8 of the mode's pixels moves the key **−16.0024 / −8.0024 / −4.0024** texels at 640×360 (predicted −16 / −8 / −4), and hires at −8 is lores at −4 **byte for byte** |
 | Amiga Mode: the tear | the same throw in every mode: **−28.1294** texels at 640×360 against −28.1333 predicted, and the torn frames identical |
@@ -226,7 +242,7 @@ does with it once it's chosen is the table after this one):
 | No dead controls | all **21** sweepable of the 26 parameters measurably change the picture, at 480×270 and 320×180; the other five are the About text and its buttons, which `tools/sweep.py` skips |
 | macOS binary | a local build is universal (`x86_64 arm64`), exports `plugMain`, and ad-hoc signs |
 | Host metadata | `oxbow probe` reads **SW Genlock / GL01 / mixer / inputs 2..2 / 26 params**, and loading it that way writes the load-time log line naming the bundle |
-| A second rasteriser | GitHub's macOS runner has **no GPU**, so the harness ran on Apple's software renderer: all **9** ctest suites (names, mixer, delay, crawl, roll, fader, modes, defaults, mutation) and the sweep at 320×180 **passed** |
+| A second rasteriser | GitHub's macOS runner has **no GPU**, so the harness ran on Apple's software renderer: all **9** ctest suites (names, mixer, delay, crawl, roll, fader, modes, defaults, mutation) and the sweep at 320×180 **passed**. The three added in v0.1.1 (alpha, state, clock) make **12** and haven't run there yet |
 | Windows build | the x64 DLL **compiled with MSVC** on GitHub's Windows runner |
 | Windows host | Resolume Arena **7.27.1**, Windows x64 (Mesa llvmpipe): `Genlock.dll` in Extra Effects **loaded** and registered as `'SW Genlock' uid: GL01 category: 2` — the category Resolume's own blend modes and transitions register under — and **SW Genlock is in every layer's Blend Mode list**. There is no Extra Mixers folder on Windows either |
 | Render cost | **under 0.12 ms/frame at 4K** — 0.7% of a 60 fps frame. One pass and three texture fetches is so cheap that repeated runs vary by a factor of two (0.04 to 0.12 ms at 4K, 0.024 to 0.036 at 1080p); the figure worth quoting is the ceiling, not a mean |
@@ -250,29 +266,41 @@ and can only mount a clip effect or a source.
 | Does Resolume drive a mixer's clock? | **Yes**: `SetTime` before frame 1 and on every frame (412 calls over 412 frames), in **milliseconds** since Arena started (about 4.1e6; the unit detector voted ms 4–0). `SetBeatInfo` every frame (128 bpm) |
 | Is a mixer called with one input while patching? | **Not observed.** Clearing the layer below and refilling it gave no `guard:` line: Arena kept passing two inputs, the lower layer's empty composite. An empty bottom layer from the start was not tried |
 | Is `Opacity` bound? | **Yes — to the layer's Opacity, not the transition.** The log followed the layer's opacity 1 → 0.42 → 1 (`Opacity 1 at frame 1`, `0.42 at frame 78`, `1 at frame 204`); writing the mixer's own Opacity (0.61, then 0.13) never reached the plugin, and Arena read it back as 0.42. Whether the layer's transition or autopilot also drives it was not tested |
-| Are the parameters all there? | **25 of 26.** Every name, type and default in Arena's mixer panel matches the declaration, except that **Key Source is not exposed at all** |
+| Are the parameters all there? | **25 of 26.** Every name, type and default in Arena's mixer panel matches the declaration, except that **Key Source is not exposed at all** (v0.1.0; see below) |
 
-**Known limitation: in Resolume, Key Source is stuck at Colour 0.** Arena's
-mixer panel leaves out Key Source (the first declared parameter, id 0), so the
-key is always the default Colour 0 there, and Luma and Alpha keying can't be
-reached. I don't know why (one guess: Arena treats a mixer's first parameter
-specially). It was found on Windows; I haven't looked on macOS.
+**Fixed in v0.1.1: Key Source is on the panel.** Arena leaves a blend mode's
+first declared parameter (id 0) off its panel. In v0.1.0 that was Key Source,
+so in Resolume the key was stuck at Colour 0 and Luma and Alpha couldn't be
+reached. I still don't know why Arena does it, but it does it to other mixers
+too, so v0.1.1 puts the Dissolve pot at id 0 instead, with the rest of the Fader
+group, and Key Source moves to id 2. Resolume already gives you the pot another
+way: leave the Fader on Overlay and use the layer's opacity fader, which renders
+byte for byte what the pot would (`gltest --fader`). A composition saved with
+v0.1.0 loads with the same look, because Key Source was always Colour 0 there
+and that's still its default.
+
+Checked on macOS on 2026-11-28, in Resolume Arena 7.29 on an Apple M4 Max with a
+local build, through Arena's REST API: SW Genlock lists Fader, Key Source and
+the other 18 controls, Dissolve isn't there, and Key Source can be set to Luma.
+That's a listing, not a picture: nobody has run a keyed composition in it and
+looked. On Windows: WINDOWS_PENDING
 
 What that run did **not** show is a picture: a mixer's output only exists in the
 composition, and Arena's REST thumbnails don't serve it. So I'm not claiming it
 "renders correctly in Arena", only that it initialised and was called every frame
 with no error lines.
 
-**Not done yet, and it's a long list.** It has **never been loaded into
-Resolume on macOS**, and no frame of its output in Resolume has been looked at.
+**Not done yet, and it's a long list.** On macOS, Resolume has only listed its
+controls, and no frame of its output in Resolume has been looked at.
 Whether a mixer is ever called with one input (the SDK example's claim) and
 whether the layer's transition moves `Opacity` are still open. The CI run proves
 the checks on a second rasteriser, and the Arena run above was on software
 rendering; the render cost is still macOS-only. The
-universal build has never run on an Intel Mac. Premultiplied alpha is assumed
-rather than measured. The **tear** at the roll seam is a look rather than a model:
-nothing measures it and no real hardware was consulted. There are **no
-presets** and no OpenFX port. The [browser demo](https://genlock-demo.stoatworks-labs.com)
+universal build has never run on an Intel Mac. That Resolume hands a mixer
+premultiplied pictures is assumed rather than measured. The **tear** at the roll
+seam is a look rather than a model: nothing measures it and no real hardware was
+consulted. There are **no presets** (the fleet's preset kit doesn't do Resolume's
+blend modes yet) and no OpenFX port. The [browser demo](https://genlock-demo.stoatworks-labs.com)
 runs the plugin's shader but not the plugin, and says how it differs.
 
 **Amiga Mode and Crawl Wrap come from arithmetic, not observation.** The rule (pixel
@@ -285,9 +313,11 @@ only: no NTSC.
 
 **The log answered most of it.** It records where the host loaded the bundle
 from, the host's name and version, whether a mixer is called with one input,
-whether its clock is driven and in what unit, and every change to `Opacity`.
-The first Arena session (above) settled the clock, the inputs and the `Opacity`
-binding; the one-input call and the transition are still open.
+whether its clock is driven and in what unit, every change to `Opacity`, and,
+since v0.1.1, changes to the hidden Dissolve pot, which nothing in Resolume
+should touch. The first Arena session (above) settled the clock, the
+inputs and the `Opacity` binding; the one-input call and the transition are
+still open.
 [AGENTS.md](AGENTS.md) says what each line answers.
 
 [AGENTS.md](AGENTS.md) has the full list of what's assumed rather than
