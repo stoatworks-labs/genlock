@@ -1,9 +1,9 @@
 # Genlock
 
 > **AI-assisted project.** This codebase was created with [Claude](https://claude.com/claude-code)
-> (Anthropic), directed and reviewed by a human author. On macOS, Arena 7.29 lists v0.1.1 as a
-> blend mode with every control but Dissolve, and Key Source can be set; nobody has looked at
-> its picture there yet. On Windows, Arena 7.27.1 loads v0.1.0 as a layer blend mode, drives it
+> (Anthropic), directed and reviewed by a human author. On macOS, Arena 7.29 lists v0.1.2 as a
+> blend mode with every control but Dissolve, Key Source can be set, and it draws every frame
+> over a playing clip; nobody has looked at its picture there yet. On Windows, Arena 7.27.1 loads v0.1.0 as a layer blend mode, drives it
 > every frame with both inputs and its clock, and binds its Opacity to the layer's opacity
 > fader. That's measured from the plugin's own log, on software rendering, with no pixels
 > captured. **Resolume hides a blend mode's first control, so the Dissolve pot isn't on its
@@ -267,6 +267,25 @@ and can only mount a clip effect or a source.
 | Is a mixer called with one input while patching? | **Not observed.** Clearing the layer below and refilling it gave no `guard:` line: Arena kept passing two inputs, the lower layer's empty composite. An empty bottom layer from the start was not tried |
 | Is `Opacity` bound? | **Yes — to the layer's Opacity.** The log followed the layer's opacity 1 → 0.42 → 1 (`Opacity 1 at frame 1`, `0.42 at frame 78`, `1 at frame 204`); writing the mixer's own Opacity (0.61, then 0.13) never reached the plugin, and Arena read it back as 0.42. Whether the layer's transition or autopilot also drives it was not tested on Genlock; later, in Arena 7.29 on macOS, a transition drove Wipe's `Opacity` by name from 0 to 1 |
 | Are the parameters all there? | **25 of 26.** Every name, type and default in Arena's mixer panel matches the declaration, except that **Key Source is not exposed at all** (v0.1.0; see below) |
+
+**Changed in v0.1.2: the Fader and the layer's opacity are one blend.** The
+layer's opacity fader on Overlay has always given exactly the picture the
+Dissolve pot would, but it got there through two blends in a row that happened
+to round the same way. Nothing made them, and once, on a Mac's software
+renderer, they came out one level apart. Now the Fader and Opacity are a single
+blend, so both routes hand the same sum the same numbers (`gltest --fader`), and
+on Video the output is the layer below exactly at any opacity. You won't see a
+difference: against v0.1.1 it's the same picture to the byte on Video, on
+Overlay at any opacity, and on Dissolve at full opacity. On Dissolve with the
+layer's opacity turned down it can be one level out of 255 on about 1% of the
+pixel values.
+
+v0.1.2 was checked on macOS on 2026-11-29, in Resolume Arena 7.29 on an Apple
+M4 Max with a local build, through Arena's REST API: the same listing, Key
+Source takes Luma, the Fader takes all three positions, and laid over a playing
+clip it drew 1,442 frames at 1280x720, with its Opacity following the layer's
+opacity fader and nothing in its log but routine lines. It's still not a picture
+anybody has looked at. It wasn't run in Arena on Windows this time.
 
 **Fixed in v0.1.1: Key Source is on the panel.** Arena leaves a blend mode's
 first declared parameter (id 0) off its panel. In v0.1.0 that was Key Source,

@@ -15,14 +15,15 @@ overlay rolls. None of it is drawn on; it's what you get when a key is timed by 
 offline harness rather than captured from Resolume. The band down each graphic's edges is where
 the key and the fill disagree, and Edge Tint has coloured it.*
 
-> **Before you rely on this:** this is **v0.1.1**, and still early days. The
+> **Before you rely on this:** this is **v0.1.2**, and still early days. The
 > timing is measured rather than taken on trust. An offline harness drives the real plugin
 > with two inputs at two different sizes. A whole-pixel key delay moves the key
 > **exactly** (0 of 164 bytes differ). The crawl follows the rate its clock error
 > predicts to **0.0176 texels over 30 frames**. The roll lands **within 0.0000
 > rows** at two rasters. All 21 controls the harness can sweep change the picture.
 > On macOS, Resolume Arena 7.29 lists it as a blend mode with Fader, Key Source and
-> the rest of its controls, and Key Source can be set to Luma. On Windows, v0.1.0
+> the rest of its controls, Key Source can be set to Luma, and it draws every frame
+> over a playing clip. On Windows, v0.1.0
 > loads in Resolume Arena 7.27.1, appears as a layer **Blend Mode**, is driven every
 > frame with both inputs, and takes its **Opacity** from the layer's opacity fader,
 > measured on software rendering. In Resolume Arena 7.27.1 on software rendering, v0.1.1 is listed as a blend mode with all 25 controls, Fader and Key Source first and the parked Dissolve hidden, and Key Source takes Luma through Arena's REST API. Nobody has looked at its picture
@@ -306,9 +307,9 @@ average. I haven't timed it inside Resolume.
 - **The Dissolve knob is missing in Resolume.** Resolume hides a blend mode's
   first control, and that's Dissolve, so use the layer's opacity fader with the
   Fader on Overlay (see [Fader](#fader)).
-- **Only listed in Resolume on macOS.** Arena 7.29 lists its controls and takes
-  Key Source changes (2026-11-28), but nobody has run a keyed composition and
-  looked at it. On Windows, Arena 7.27.1 drives v0.1.0 every frame (measured on
+- **Drawn but not looked at in Resolume on macOS.** Arena 7.29 lists its
+  controls, takes Key Source changes and draws v0.1.2 every frame over a playing
+  clip (2026-11-29), but nobody has looked at the picture. On Windows, Arena 7.27.1 drives v0.1.0 every frame (measured on
   software rendering, 2026-09-23). In Resolume Arena 7.27.1 on software rendering, v0.1.1 is listed as a blend mode with all 25 controls, Fader and Key Source first and the parked Dissolve hidden, and Key Source takes Luma through Arena's REST API. No picture from inside
   Resolume has been checked. Whether Resolume ever hands it only one input, and
   whether a layer transition moves Opacity, are still open.

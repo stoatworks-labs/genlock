@@ -4,10 +4,12 @@
 layer's colour 0 over the layer below the way an Amiga genlock did — badly, on
 purpose. C++17 + GLSL 4.10, CMake, universal macOS `.bundle` and a Windows
 `.dll`. MIT. Public at `github.com/stoatworks-labs/genlock`, released at
-v0.1.0 on 2026-09-23; the source is v0.1.1. On macOS, Arena 7.29 (Apple M4
-Max, a local build, read through its REST API, 2026-11-28) lists v0.1.1 as a
-blend mode with Fader, Key Source and the other 18 controls, Dissolve hidden,
-and Key Source takes Luma; no keyed composition has been looked at. On Windows,
+v0.1.2 on 2026-11-29 (v0.1.0 on 2026-09-23, v0.1.1 on 2026-11-29). On macOS,
+Arena 7.29 (Apple M4 Max, a local build, read through its REST API) lists
+v0.1.2 as a blend mode with Fader, Key Source and the other 18 controls,
+Dissolve hidden, and Key Source takes Luma, and over a playing clip it draws
+every frame (2026-11-29, 1,442 frames, no WARN or ERROR line); nobody has looked
+at the picture. On Windows,
 Arena 7.27.1 loads v0.1.0 as a layer blend mode, drives it every frame with
 both inputs, `SetTime` in milliseconds and `SetBeatInfo`, and binds its
 `Opacity` to the layer's opacity fader — measured 2026-09-23 from the plugin's
@@ -895,6 +897,17 @@ panel, not only Resolume's.
 - **Arena 7.29 on the Mac lists v0.1.1** (2026-11-28, Apple M4 Max, a local
   build, through the REST API): Fader, Key Source and the other 18 controls,
   Dissolve absent, Key Source settable to Luma. A listing, not a picture.
+- **Arena 7.29 on the Mac draws v0.1.2** (2026-11-29, same Mac, a local
+  universal build, REST): the same listing (25 entries: Fader, Key Source, the
+  other 18 controls and the five About entries), Key Source takes Luma, and the
+  Fader reads back Video, Dissolve and Overlay. As layer 2's blend mode over a
+  clip on layer 1, with a clip of its own, it ran 1,442 frames at a 1280x720
+  viewport on the M4 Max (`Dest 1280x720 of 1280x768`: Resolume's textures are
+  padded), `SetTime` in milliseconds (votes 4-0), `SetBeatInfo` every frame,
+  `Opacity` following the layer's opacity 0.25 to 1, and no WARN or ERROR
+  line. Still not a picture: nobody looked at the output. Not re-run on
+  Windows for v0.1.2 (winlab was busy with the presets sweep's gates); the
+  shader's new lines use nothing the v0.1.1 shader did not.
   v0.1.1 on Windows: In Resolume Arena 7.27.1 on software rendering, v0.1.1 is listed as a blend mode with all 25 controls, Fader and Key Source first and the parked Dissolve hidden, and Key Source takes Luma through Arena's REST API.
 - **The checks pass on a second rasteriser** (2026-09-23): `ci.yml` on
   GitHub's GPU-less macOS runner, Apple's software renderer — all 9 ctest suites
