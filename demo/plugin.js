@@ -269,13 +269,17 @@ void main()
 	//the chroma crosstalk that comes with it on real hardware.
 	keyed.rgb = mix( keyed.rgb, EdgeTint * keyed.a, Fringe * disagree );
 
-	vec4 result = videoPix;
-	if( FaderMode > 1.5 )
-		result = mix( videoPix, keyed, Dissolve );
-	else if( FaderMode > 0.5 )
-		result = keyed;
-
-	fragColor = mix( videoPix, result, Opacity );
+	//The Fader and the master blend are ONE mix, and that is what makes the
+	//layer's fader the Dissolve pot. Overlay with the layer at x and Dissolve
+	//at x with the layer up both hand this line a weight of exactly x -- 1*x
+	//and x*1 are exact -- and one instruction given the same bits returns the
+	//same bits. As two mixes in a row the two would reach the blend through
+	//different instructions, which a compiler is free to fuse differently.
+	//At Video the weight is 0 at any Opacity, and mix( video, keyed, 0 ) is
+	//the video exactly: keyed is always finite, every division above being
+	//guarded. \`gltest --fader\` holds both.
+	float amount = FaderMode > 1.5 ? Dissolve : ( FaderMode > 0.5 ? 1.0 : 0.0 );
+	fragColor    = mix( videoPix, keyed, amount * Opacity );
 }
 `;
 

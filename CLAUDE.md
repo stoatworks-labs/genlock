@@ -120,6 +120,12 @@ behaves, and the reasoning behind every number `gltest` asserts.
   only Arena can; `--defaults` pins the order by literal id, because its
   name table looks controls up by enum and moves with the code. Put nothing
   else at 0.
+- **The Fader and the master blend are ONE mix**, `mix( videoPix, keyed,
+  amount * Opacity )`, and must stay one. Overlay at layer Opacity x and
+  Dissolve at x hand that one instruction exactly x (1 * x, x * 1), which is
+  what makes the layer's fader the pot on any compiler. Two mixes in a row (to
+  v0.1.1) left it to two instructions rounding alike, and once, on a software
+  renderer, they did not. It also makes Video the video at any Opacity.
 - FFGL id is `GL01`. Display name `SW Genlock`. Arena registers it as
   category 2, beside its own blend modes and transitions: an operator picks it
   as a layer's **Blend Mode**.

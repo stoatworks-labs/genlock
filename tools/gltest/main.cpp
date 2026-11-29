@@ -1839,12 +1839,14 @@ int runFader()
 	//-----------------------------------------------------------------
 	// At Video the output is Dest, bitwise -- and here is exactly why.
 	//
-	// The path is one fetch and one write with `mix( video, video, Opacity )`
-	// between them. At Opacity 1 that is `video * (1-1) + video * 1`:
-	// (1-1) is exactly 0, x*0 is exactly 0, x*1 is exactly x, and 0 + x is
-	// exactly x. An FMA contraction computes fma( video, 1, video*0 ) and
-	// gets the same answer, because neither factor is a rounded quantity.
-	// So nothing in the arithmetic can move a bit.
+	// The path is one fetch and one write with `mix( video, keyed, 0 )`
+	// between them: the Fader and the master blend are one mix, and at Video
+	// its weight is 0 * Opacity, which is 0. That is `video * (1-0) +
+	// keyed * 0`: (1-0) is exactly 1, x*1 is exactly x, keyed*0 is exactly
+	// 0 (keyed is always finite), and x + 0 is exactly x. An FMA
+	// contraction computes fma( keyed, 0, video*1 ) or fma( video, 1,
+	// keyed*0 ) and gets the same answer, because no factor is a rounded
+	// quantity. So nothing in the arithmetic can move a bit.
 	//
 	// The FETCH is exact for a different reason, and only under a stated
 	// condition: the output raster equals Dest's raster and Dest has no
@@ -1861,10 +1863,10 @@ int runFader()
 	Check( maxByteDifference( atVideo, video ) == 0,
 	       fmt( "Fader = Video is Dest, bitwise: worst byte %.0f", maxByteDifference( atVideo, video ) ) );
 
-	//Opacity in between is NOT an exact cancellation: `video*(1-o) +
-	//video*o` re-rounds twice. It still cannot move an 8-bit code by more
-	//than one, and that -- one code -- is the tolerance, from the readback
-	//and not from the measurement.
+	//And at any Opacity, because the weight is 0 * o, still 0: the same
+	//arithmetic as at Opacity 1, bit for bit. While the Fader and the blend
+	//were two mixes (to v0.1.1) this was `video*(1-o) + video*o`, which
+	//re-rounds twice, and the claim was one code.
 	int worstOpacity = 0;
 	for( float o : { 0.0f, 0.25f, 0.5f, 0.75f } )
 	{
@@ -1873,13 +1875,15 @@ int runFader()
 			return 1;
 		worstOpacity = std::max( worstOpacity, maxByteDifference( rig.Pixels(), video ) );
 	}
-	Check( worstOpacity <= 1,
-	       fmt( "and stays Dest at any Opacity, to one code (worst %.0f)", worstOpacity ) );
+	Check( worstOpacity == 0,
+	       fmt( "and stays Dest at any Opacity, bitwise (worst %.0f)", worstOpacity ) );
 	rig.Set( "Opacity", 1.0f );
 
 	//-----------------------------------------------------------------
 	// At Overlay with the key off the output is Src, bitwise, by the same
-	// argument: `mix( fill, video, 0.0 )` is `fill*1 + video*0`.
+	// argument: `mix( fill, video, 0.0 )` is `fill*1 + video*0`, and then
+	// the blend's weight is 1 * 1 and `mix( video, fill, 1 )` is
+	// `video*0 + fill*1`.
 	//-----------------------------------------------------------------
 	rig.Set( "Fader", 1.0f );//Overlay
 	if( !rig.Render( 0 ) )
@@ -1925,14 +1929,19 @@ int runFader()
 	//
 	// Arena hides a mixer's first parameter, so the pot is out of reach
 	// there (Genlock.h), and it binds Opacity to the LAYER's opacity fader.
-	// The two are one mix. At Dissolve x and Opacity 1 the output is
-	// mix( video, mix( video, keyed, x ), 1 ), and mix( a, b, 1 ) is b for
-	// the same reason Dissolve at 1 is Overlay above, so it is
-	// mix( video, keyed, x ) -- which is Overlay at Opacity x, the same
-	// expression. And Overlay at Opacity 0 is the Video position, by the
-	// argument at the top. Measured with the key ON, a four-pixel fringe and
-	// the crawl running, over moving frames, so `keyed` is a real composite
-	// and not the fill, and with a check that it is not the video either.
+	// The two are one mix in the shader, mix( video, keyed, amount * Opacity )
+	// with amount 1 at Overlay and the pot at Dissolve. Overlay at Opacity x
+	// hands it 1 * x, and Dissolve at x with Opacity 1 hands it x * 1: both
+	// exactly x, so it is ONE instruction given the same bits twice, and all
+	// the bytes need is a rasteriser that gives the same answer twice. While
+	// they were two mixes in a row (to v0.1.1) the two routes reached the
+	// blend through different instructions, and the bytes agreed only
+	// because those happened to round alike -- nothing requires it, and on
+	// this Mac's software renderer they once did not. And Overlay at Opacity
+	// 0 is the Video position: 1 * 0 and 0 * 1 are both 0. Measured with the
+	// key ON, a four-pixel fringe and the crawl running, over moving frames,
+	// so `keyed` is a real composite and not the fill, and with a check that
+	// it is not the video either.
 	//-----------------------------------------------------------------
 	{
 		Rig live;
