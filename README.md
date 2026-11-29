@@ -37,15 +37,15 @@ with every control. It's a port rather than the plugin, so do read
 
 ## Download
 
-**[v0.1.1](https://github.com/stoatworks-labs/genlock/releases/tag/v0.1.1)** — prebuilt for macOS and Windows. Pick your platform:
+**[v0.1.2](https://github.com/stoatworks-labs/genlock/releases/tag/v0.1.2)** — prebuilt for macOS and Windows. Pick your platform:
 
 <details>
 <summary><b>macOS</b> — Universal (Apple Silicon + Intel)</summary>
 
 | Build | Download | Size |
 | --- | --- | --- |
-| Universal (Apple Silicon + Intel) · .dmg disk image | [`genlock-0.1.1-macos-universal.dmg`](https://github.com/stoatworks-labs/genlock/releases/download/v0.1.1/genlock-0.1.1-macos-universal.dmg) | 217 KB |
-| Universal (Apple Silicon + Intel) · .zip archive | [`genlock-macos-universal.zip`](https://github.com/stoatworks-labs/genlock/releases/latest/download/genlock-macos-universal.zip) | 174 KB |
+| Universal (Apple Silicon + Intel) · .dmg disk image | [`genlock-0.1.2-macos-universal.dmg`](https://github.com/stoatworks-labs/genlock/releases/download/v0.1.2/genlock-0.1.2-macos-universal.dmg) | 218 KB |
+| Universal (Apple Silicon + Intel) · .zip archive | [`genlock-macos-universal.zip`](https://github.com/stoatworks-labs/genlock/releases/latest/download/genlock-macos-universal.zip) | 175 KB |
 
 </details>
 
@@ -54,7 +54,7 @@ with every control. It's a port rather than the plugin, so do read
 
 | Build | Download | Size |
 | --- | --- | --- |
-| x64 · .exe installer | [`genlock-0.1.1-windows-x86_64-setup.exe`](https://github.com/stoatworks-labs/genlock/releases/download/v0.1.1/genlock-0.1.1-windows-x86_64-setup.exe) | 244 KB |
+| x64 · .exe installer | [`genlock-0.1.2-windows-x86_64-setup.exe`](https://github.com/stoatworks-labs/genlock/releases/download/v0.1.2/genlock-0.1.2-windows-x86_64-setup.exe) | 245 KB |
 | x64 · .zip archive | [`genlock-windows-x86_64.zip`](https://github.com/stoatworks-labs/genlock/releases/latest/download/genlock-windows-x86_64.zip) | 112 KB |
 
 </details>
