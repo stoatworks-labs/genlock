@@ -368,7 +368,7 @@ check in `--delay` and was caught only by the zero-delay anchor.
 | `--alpha` clear keys as Key Colour | **1 code** | The same picture on a clear background and on an opaque Key Colour one, at Key Delay −1, −8 and +3, compared over the graphic and its fringe: measured 0. And the fringe over the clear background is Key Colour (#0055AA, 0 pixels off) on one edge and the video cutting in (0 bytes off) on the other. |
 | `--alpha` colour within alpha | **zero codes** of excess | No output channel exceeds its alpha over a clear layer below. |
 | `--alpha` negative control | **fails** | The shipped shader with the branch into `keyedWithAlpha` made always-opaque — the site asserted to occur exactly once — fails the first claim (15,877,860 bytes off at 640×360). |
-| `--alpha` opaque is old | **zero bytes** | An opaque layer takes the `keyPix.a >= 1.0 && fillPix.a >= 1.0` branch, which is the pre-0.1.1 arithmetic verbatim, so it renders the cut-out shader's bytes over 90 frames of three scenes. |
+| `--alpha` opaque is old | **1 code** | An opaque layer takes the `keyPix.a >= 1.0 && fillPix.a >= 1.0` branch wherever its filtered alpha is exactly 1, and that branch is the pre-0.1.1 arithmetic verbatim, so it renders the cut-out shader's output over 90 frames of three scenes. The readback's floor, not zero bytes: on the CI runner's software renderer two renders of the same arithmetic are not the same bytes (see below). Measured 0 bytes off on this Mac's GPU, and one code at one or two bytes in 83 million on the runner. |
 | `--state` | **exact** | Every binding `HostBindings` restores, after `InitGL` and after each of six frames of `ProcessOpenGL`, against values the harness set itself. No pixels. |
 | `--clock` | **0.25 s** a step, and **1e-9 s** once settled | An undeclared clock, at Resolume's millisecond offset (88,113.55 s; Mac Arena 7.29 a minute after launch, 2026-11-28) and again in seconds, paced at 60 fps in **real time** for 24 frames, because the unit vote compares the host's step with a real clock. Every step is non-negative and under a quarter of a second (a scheduler's worst; measured 0.016 to 0.021); `elapsed` after 24 frames is the instance's own time (0.387 s), not the host's; and the last five steps are exactly 1/60 (1.1e-11 off), so it cannot pass by ignoring `SetTime`. v0.1.0's code jumped 88,113 s. |
 | verify.sh `repeat` | **zero bytes** | 30 frames at 480×270 over the `alpha` card with Clock Error 0.7 and Sync Quality 0.2, so a crawl, a roll and a tear are running, rendered with `--repeat 1` and `--repeat 3` and compared with `cmp`. Anything stepped per draw rather than per elapsed time differs. |
@@ -434,8 +434,15 @@ And for the checks added in v0.1.1:
   routes, and GL's repeatability rule, as for the mode identities.
 - **Alpha, clear is video** — yes: `videoPix * 1 + 0` is exact on any conforming
   rasteriser, and the measured area is held several texels clear of every edge.
-- **Alpha, opaque is old** — two compiles of near-identical text in one context,
-  like the mutation test.
+- **Alpha, opaque is old** — no, and measured. It was bitwise, and on its first
+  CI run (2026-11-29, Apple's software renderer on macOS 15.8) it failed by one
+  code at two bytes in 83 million. A diagnostic run on the runner found why:
+  the cut-out shader rendered against itself in a second rig differed by a code
+  at one byte, and the opaque card's filtered alpha falls a hair under 1.0 at a
+  few percent of pixels, at different pixels from one render to the next, which
+  sends those down `keyedWithAlpha` (equal to the old arithmetic at alpha 1
+  only up to rounding). Moving the branch to `> 0.998` did not make it exact
+  either. So the claim is one code, the readback's floor.
 - **State, clock** — no rasteriser in either. `--clock` does depend on the
   scheduler: it sleeps to a 60 fps pace, and the quarter-second bound is there
   for a loaded machine.
@@ -449,9 +456,11 @@ One second rasteriser has now run it: on 2026-09-23 `ci.yml` ran on GitHub's
 macOS runner, which has no GPU, so the harness fell back to Apple's software
 renderer, and all 9 ctest suites (names, mixer, delay, crawl, roll, fader,
 modes, defaults, mutation) and the sweep at 320×180 passed. v0.1.1 adds three
-(alpha, state, clock), making 12, and those have not run on CI yet: `ci.yml`
-runs on pushes to main and on pull requests. That is two rasterisers, not all of
-them; llvmpipe has not run the checks.
+(alpha, state, clock), making 12. They first ran there on 2026-11-29: state and
+clock passed, and alpha's opaque-is-old claim, then bitwise, failed by one code
+and is now one code (above). `ci.yml` runs on pushes to main and on pull
+requests. That is two rasterisers, not all of them; llvmpipe has not run the
+checks.
 
 ---
 
@@ -865,8 +874,9 @@ panel, not only Resolume's.
   - **A see-through layer keys its clear areas as video** — 0 bytes off over
     30 frames at both rasters; a clear background keys exactly as a Key Colour
     one (worst 0 codes at three delays); half-transparent composites to 0.5
-    codes; no colour above its alpha; an opaque layer renders the old bytes
-    over 90 frames; and the cut-out shader fails the first claim (`--alpha`).
+    codes; no colour above its alpha; an opaque layer renders the old
+    arithmetic over 90 frames, to one code (0 bytes off on this Mac's GPU);
+    and the cut-out shader fails the first claim (`--alpha`).
   - **The host's GL bindings come back** after `InitGL` and six frames
     (`--state`).
   - **The clock's unit settles without a jump** at Resolume's millisecond
@@ -879,7 +889,8 @@ panel, not only Resolume's.
 - **The checks pass on a second rasteriser** (2026-09-23): `ci.yml` on
   GitHub's GPU-less macOS runner, Apple's software renderer — all 9 ctest suites
   and the sweep at 320×180. See "Every number in the harness". The three suites
-  added in v0.1.1 have not run there yet.
+  added in v0.1.1 first ran there on 2026-11-29, and `--alpha`'s opaque claim
+  went from bitwise to one code because of it.
 - **The Windows DLL compiles**: MSVC on GitHub's Windows runner, 2026-09-23.
 - **Arena on Windows loads it and lists it as a blend mode** (Resolume Arena
   7.27.1, Windows x64, Mesa llvmpipe, 2026-09-23): loaded from Extra Effects,

@@ -47,7 +47,8 @@ behaves, and the reasoning behind every number `gltest` asserts.
   first, every group one run, id 0 in id 1's group): `./build/gltest --defaults`
 - One character of the shipped GLSL, changed, fails a check: `./build/gltest --mutation`
 - A see-through layer: clear is video, the fringe over it is colour 0, and an
-  opaque layer renders the old bytes: `./build/gltest --alpha`
+  opaque layer renders the old arithmetic, to one code (the CI runner's software
+  renderer does not repeat its own bytes): `./build/gltest --alpha`
 - Every GL binding the plugin touches goes back as the host left it: `./build/gltest --state`
 - An undeclared millisecond clock at Arena's offset settles its unit without a
   jump: `./build/gltest --clock` (paces 24 frames in real time, twice)
@@ -86,7 +87,8 @@ behaves, and the reasoning behind every number `gltest` asserts.
   Arena 7.29 a minute after launch) four or five frames in. `--clock` holds it.
 - **A see-through pixel keys as video** under every Key Source, as colour 0
   does: `keyedWithAlpha` in `Shaders.cpp`, reached only when the key's or the
-  fill's sample has alpha below 1, so an opaque layer renders the old bytes.
+  fill's sample has alpha below 1, so an opaque layer renders the old
+  arithmetic (the old bytes on a GPU; one code on the CI runner's software renderer).
   `--alpha` holds both.
 - **One Amiga pixel is 1/320, 1/640 or 1/1280 of the picture width** at every
   raster, by `Amiga Mode`. What is a count of pixel clocks (Key Delay, Crawl
@@ -139,7 +141,8 @@ behaves, and the reasoning behind every number `gltest` asserts.
   that run was a manual probe. The universal build has never run on an Intel
   Mac. (CI ran the checks on the macOS runner's software renderer and passed;
   MSVC compiled the Windows DLL. The `alpha`, `state` and `clock` suites added
-  in v0.1.1 have not run on CI yet.)
+  in v0.1.1 first ran on CI on 2026-11-29; `--alpha`'s opaque claim went from
+  bitwise to one code there.)
 - No presets: the fleet's preset kit does not do blend modes yet. No OpenFX port.
 - `demo/` is the browser demo at genlock-demo.stoatworks-labs.com: the plugin's
   two shaders, unedited, over a JS port of `Controls.cpp`, `Timing.cpp` and

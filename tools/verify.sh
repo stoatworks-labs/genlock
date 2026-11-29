@@ -20,7 +20,7 @@
 #                 defaults ARE the old behaviour, that a one-character
 #                 mutation of the shipped GLSL fails a check, that a
 #                 see-through layer keys its clear areas as video and an
-#                 opaque one renders the old bytes, that every GL binding
+#                 opaque one renders the old arithmetic, that every GL binding
 #                 the plugin touches goes back as the host left it, and that
 #                 the clock's unit is worked out in a host without a jump
 #   repeat        Resolume draws each instant two or more times (output,

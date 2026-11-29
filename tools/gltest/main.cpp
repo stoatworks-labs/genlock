@@ -3193,8 +3193,20 @@ int alphaAt( int width, int height )
 	//6. The negative control, and the guarantee about opaque layers. The
 	//   shipped shader with its alpha path cut out IS the old arithmetic.
 	//   It must fail claim 1 -- so the claim can fail -- and it must render
-	//   an opaque layer byte for byte as the shipped shader does, over
-	//   frames that crawl, roll, tear, dissolve and resample.
+	//   an opaque layer as the shipped shader does, over frames that crawl,
+	//   roll, tear, dissolve and resample.
+	//
+	//   To one code, not byte for byte. On the CI runner's software renderer
+	//   (Apple's, macOS 15.8, 2026-11-29) two renders of the SAME arithmetic
+	//   are not the same bytes: the cut-out shader against itself, in a
+	//   second rig, differed by a code at one byte, and the opaque card's
+	//   filtered alpha falls a hair under 1.0 at a few percent of pixels --
+	//   different pixels from one render to the next -- which sends those
+	//   down keyedWithAlpha, equal to the old arithmetic at alpha 1 only up
+	//   to rounding. So the shipped and cut-out shaders differed by one code
+	//   at one or two bytes in 83 million. On this Mac's GPU they differ at
+	//   none. One code is the readback's floor, as for the half-transparent
+	//   and Key Colour claims above.
 	const std::string old = shaderWithoutAlphaPath();
 	Check( !old.empty(), "the alpha path's branch occurs exactly once in the shipped shader" );
 	if( old.empty() )
@@ -3224,6 +3236,7 @@ int alphaAt( int width, int height )
 			{ "the edge card at a fractional delay", edgeCard( width, height, 0.5 ), fractional, 1.0f, 0.5f, 0.9f, 1.0f },
 		};
 		long differing = 0;
+		int worst      = 0;
 		int compared   = 0;
 		for( const Opaque& o : scenes )
 		{
@@ -3256,11 +3269,15 @@ int alphaAt( int width, int height )
 			{
 				++compared;
 				for( size_t i = 0; i < runs[ 0 ][ frame ].size(); ++i )
-					differing += runs[ 0 ][ frame ][ i ] != runs[ 1 ][ frame ][ i ];
+				{
+					const int off = std::abs( static_cast< int >( runs[ 0 ][ frame ][ i ] ) - static_cast< int >( runs[ 1 ][ frame ][ i ] ) );
+					differing += off != 0;
+					worst = std::max( worst, off );
+				}
 			}
 		}
-		Check( differing == 0, fmt( "an opaque layer renders the old arithmetic's bytes: %.0f bytes differ over %.0f frames of three scenes",
-		                            differing, compared ) );
+		Check( worst <= 1, fmt( "an opaque layer renders the old arithmetic: worst %.0f codes, tolerance 1 (%.0f bytes off over %.0f frames of three scenes)",
+		                        worst, differing, compared ) );
 	}
 	return 0;
 }
