@@ -283,7 +283,7 @@ Checked on macOS on 2026-11-28, in Resolume Arena 7.29 on an Apple M4 Max with a
 local build, through Arena's REST API: SW Genlock lists Fader, Key Source and
 the other 18 controls, Dissolve isn't there, and Key Source can be set to Luma.
 That's a listing, not a picture: nobody has run a keyed composition in it and
-looked. On Windows: WINDOWS_PENDING
+looked. On Windows: In Resolume Arena 7.27.1 on software rendering, v0.1.1 is listed as a blend mode with all 25 controls, Fader and Key Source first and the parked Dissolve hidden, and Key Source takes Luma through Arena's REST API.
 
 What that run did **not** show is a picture: a mixer's output only exists in the
 composition, and Arena's REST thumbnails don't serve it. So I'm not claiming it

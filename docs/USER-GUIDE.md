@@ -25,7 +25,7 @@ the key and the fill disagree, and Edge Tint has coloured it.*
 > the rest of its controls, and Key Source can be set to Luma. On Windows, v0.1.0
 > loads in Resolume Arena 7.27.1, appears as a layer **Blend Mode**, is driven every
 > frame with both inputs, and takes its **Opacity** from the layer's opacity fader,
-> measured on software rendering. WINDOWS_PENDING Nobody has looked at its picture
+> measured on software rendering. In Resolume Arena 7.27.1 on software rendering, v0.1.1 is listed as a blend mode with all 25 controls, Fader and Key Source first and the parked Dissolve hidden, and Key Source takes Luma through Arena's REST API. Nobody has looked at its picture
 > inside Resolume yet. **Resolume hides the Dissolve pot, so dissolve with the
 > layer's opacity fader** (see [Fader](#fader)).
 > **Try it on a spare layer first**, and please tell me about anything that misbehaves.
@@ -309,7 +309,7 @@ average. I haven't timed it inside Resolume.
 - **Only listed in Resolume on macOS.** Arena 7.29 lists its controls and takes
   Key Source changes (2026-11-28), but nobody has run a keyed composition and
   looked at it. On Windows, Arena 7.27.1 drives v0.1.0 every frame (measured on
-  software rendering, 2026-09-23). WINDOWS_PENDING No picture from inside
+  software rendering, 2026-09-23). In Resolume Arena 7.27.1 on software rendering, v0.1.1 is listed as a blend mode with all 25 controls, Fader and Key Source first and the parked Dissolve hidden, and Key Source takes Luma through Arena's REST API. No picture from inside
   Resolume has been checked. Whether Resolume ever hands it only one input, and
   whether a layer transition moves Opacity, are still open.
 - **PAL only**, with no NTSC switch.

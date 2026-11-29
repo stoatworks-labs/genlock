@@ -11,7 +11,7 @@ and Key Source takes Luma; no keyed composition has been looked at. On Windows,
 Arena 7.27.1 loads v0.1.0 as a layer blend mode, drives it every frame with
 both inputs, `SetTime` in milliseconds and `SetBeatInfo`, and binds its
 `Opacity` to the layer's opacity fader — measured 2026-09-23 from the plugin's
-own log, no pixels captured. v0.1.1 on Windows: WINDOWS_PENDING **Arena hides a
+own log, no pixels captured. v0.1.1 on Windows: In Resolume Arena 7.27.1 on software rendering, v0.1.1 is listed as a blend mode with all 25 controls, Fader and Key Source first and the parked Dissolve hidden, and Key Source takes Luma through Arena's REST API. **Arena hides a
 mixer's first parameter, so id 0 is Dissolve, and in Resolume the layer's
 opacity fader does the pot's job.** See "What Resolume does with a mixer". User
 guide: `docs/USER-GUIDE.md`.
@@ -296,7 +296,7 @@ Max, a local build, through Arena's REST API: SW Genlock as a blend mode lists
 Fader, Key Source and the other 18 controls; **Dissolve is absent**, as
 predicted; and Key Source can be set to **Luma**. That is a listing and a
 parameter write, not a picture: no keyed composition was run and looked at.
-v0.1.1 on Windows: WINDOWS_PENDING
+v0.1.1 on Windows: In Resolume Arena 7.27.1 on software rendering, v0.1.1 is listed as a blend mode with all 25 controls, Fader and Key Source first and the parked Dissolve hidden, and Key Source takes Luma through Arena's REST API.
 
 Still open: whether a mixer is called with one input in any other patching
 sequence, whether the layer's transition or autopilot moves `Opacity`, whether
@@ -875,7 +875,7 @@ panel, not only Resolume's.
 - **Arena 7.29 on the Mac lists v0.1.1** (2026-11-28, Apple M4 Max, a local
   build, through the REST API): Fader, Key Source and the other 18 controls,
   Dissolve absent, Key Source settable to Luma. A listing, not a picture.
-  v0.1.1 on Windows: WINDOWS_PENDING
+  v0.1.1 on Windows: In Resolume Arena 7.27.1 on software rendering, v0.1.1 is listed as a blend mode with all 25 controls, Fader and Key Source first and the parked Dissolve hidden, and Key Source takes Luma through Arena's REST API.
 - **The checks pass on a second rasteriser** (2026-09-23): `ci.yml` on
   GitHub's GPU-less macOS runner, Apple's software renderer — all 9 ctest suites
   and the sweep at 320×180. See "Every number in the harness". The three suites

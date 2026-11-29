@@ -7,7 +7,7 @@ source is v0.1.1. On macOS, Arena 7.29 (Apple M4 Max, a local build, read
 through its REST API, 2026-11-28) lists v0.1.1 as a blend mode with Fader, Key
 Source and the other 18 controls, Dissolve hidden, and Key Source takes Luma. On
 Windows Arena 7.27.1 loads v0.1.0 as a layer **Blend Mode** and drives it every
-frame (measured 2026-09-23, see AGENTS.md). v0.1.1 on Windows: WINDOWS_PENDING
+frame (measured 2026-09-23, see AGENTS.md). v0.1.1 on Windows: In Resolume Arena 7.27.1 on software rendering, v0.1.1 is listed as a blend mode with all 25 controls, Fader and Key Source first and the parked Dissolve hidden, and Key Source takes Luma through Arena's REST API.
 **Arena hides a mixer's first parameter, so id 0 is Dissolve:** in Resolume,
 dissolve with the Fader on Overlay and the layer's opacity fader.
 
